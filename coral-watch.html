@@ -44,6 +44,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // ====================================================================== moteur de rendu, scène
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -71,36 +72,32 @@ const ciel = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.Sha
   side: THREE.BackSide, depthWrite: false,
   uniforms: { uSol: { value: SOL } },
   vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-  fragmentShader: `uniform vec3 uSol; varying vec3 vD;
+  fragmentShader: `uniform sampler2D uN; uniform vec3 uSol; varying vec3 vD;
     void main(){ float h = clamp(vD.y,0.,1.);
       vec3 c = mix(vec3(0.75,0.88,0.97), vec3(0.18,0.47,0.86), pow(h,0.55));
       float s = max(dot(vD,uSol),0.); c += vec3(1.,0.9,0.7)*(pow(s,900.)*4. + pow(s,12.)*0.25);
+      vec3 dn = normalize(vD); vec4 nu = texture2D(uN, vec2(atan(dn.x,dn.z)/6.28318+0.5, asin(clamp(dn.y,0.,1.))/1.5708)); c = mix(c, vec3(1.,0.99,0.97)*nu.g, nu.r*0.85);
       if(vD.y<0.) c = vec3(0.05,0.25,0.35);
       gl_FragColor = vec4(c,1.); }`
 }));
 scene.add(ciel);
-
-// île au loin (silhouette du Piton des Neiges / Piton de la Fournaise)
-function montagne(r, h, x, z, coul) {
-  const g = new THREE.ConeGeometry(r, h, 48, 6, true);
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y < h / 2 - 1) { const k = 1 + 0.18 * Math.sin(p.getX(i) * 0.05) * Math.cos(p.getZ(i) * 0.04); p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); } }
-  g.computeVertexNormals();
-  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: coul })); m.position.set(x, h / 2 - 2, z); scene.add(m);
+{ // nuages : dessinés une seule fois dans une image, puis plaqués sur le ciel
+  const rt = new THREE.WebGLRenderTarget(2048, 1024), sc = new THREE.Scene();
+  rt.texture.wrapS = THREE.RepeatWrapping;
+  sc.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ depthTest: false,
+    vertexShader: `varying vec2 vU; void main(){ vU = uv; gl_Position = vec4(position.xy,0.,1.); }`,
+    fragmentShader: `varying vec2 vU; float h(vec3 p){ p = fract(p*0.3183+0.1); p *= 17.; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+      float b(vec3 x){ vec3 i = floor(x), f = fract(x); f = f*f*(3.-2.*f); return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y),mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y),f.z); }
+      float m(vec3 p){ return b(p)*0.5+b(p*2.03)*0.25+b(p*4.1)*0.13+b(p*8.2)*0.07+b(p*16.5)*0.04; }
+      void main(){ float a = (vU.x-0.5)*6.28318, e = vU.y*1.5708; vec3 d = vec3(cos(e)*sin(a), sin(e), cos(e)*cos(a)); vec3 p = vec3(d.x,d.y*2.6,d.z)*3.4+7.;
+        float n = m(p), o = m(p+vec3(-0.18,0.3,-0.2)); gl_FragColor = vec4(smoothstep(0.5,0.68,n)*smoothstep(0.02,0.14,d.y), clamp(0.72+(n-o)*2.2,0.,1.), 0., 1.); }` })));
+  renderer.setRenderTarget(rt); renderer.render(sc, new THREE.Camera()); renderer.setRenderTarget(null);
+  ciel.material.uniforms.uN = { value: rt.texture };
 }
-montagne(260, 120, -180, -620, 0x3f6f4f); montagne(200, 95, 120, -650, 0x4b7b55); montagne(150, 60, 330, -560, 0x5a8360);
+
 // plage et cocotiers derrière le joueur
 const plage = new THREE.Mesh(new THREE.CircleGeometry(60, 48), new THREE.MeshLambertMaterial({ color: 0xe9d9a8 }));
 plage.rotation.x = -Math.PI / 2; plage.position.set(0, -0.35, 62); scene.add(plage);
-function cocotier(x, z, h) {
-  const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, h, 8), new THREE.MeshLambertMaterial({ color: 0x8a6a45 }));
-  tr.position.set(x, h / 2 - 0.3, z); tr.rotation.z = (Math.random() - 0.5) * 0.25; scene.add(tr);
-  for (let k = 0; k < 7; k++) {
-    const f = new THREE.Mesh(new THREE.ConeGeometry(0.35, 3.2, 4), new THREE.MeshLambertMaterial({ color: 0x2f7a35 }));
-    f.position.set(x, h - 0.2, z); f.rotation.set(Math.PI / 2 + 0.45, 0, k * 2 * Math.PI / 7, 'YXZ'); f.translateY(1.4); scene.add(f);
-  }
-}
-for (let i = 0; i < 14; i++) cocotier(-40 + i * 6 + Math.random() * 3, 18 + Math.random() * 14, 6 + Math.random() * 4);
 
 // ====================================================================== eau du lagon (vagues + transparence)
 const NIV_EAU = -0.55, FOND = -3.6;
@@ -112,14 +109,17 @@ const eau = new THREE.Mesh(new THREE.PlaneGeometry(800, 800, 220, 220), new THRE
     void main(){ vec3 p = position; vec2 q = vec2(p.x,-p.y); p.z = h(q);
       float e=0.05; vec3 n = normalize(vec3(-(h(q+vec2(e,0.))-h(q-vec2(e,0.)))/(2.*e), 1., -(h(q+vec2(0.,e))-h(q-vec2(0.,e)))/(2.*e)));
       vN = n; vec4 w = modelMatrix*vec4(p,1.); vP = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
-  fragmentShader: `uniform vec3 uSol; varying vec3 vP; varying vec3 vN;
-    void main(){ vec3 v = normalize(cameraPosition - vP); vec3 n = normalize(vN);
+  fragmentShader: `uniform float uT; uniform vec3 uSol; varying vec3 vP; varying vec3 vN;
+    void main(){ vec3 v = normalize(cameraPosition - vP); float dist = length(cameraPosition - vP); vec2 q = vP.xz; vec2 g = vec2(0.);
+      g += vec2(0.8,0.6)*cos(dot(q,vec2(0.8,0.6))*2.1+uT*1.5)*0.07; g += vec2(-0.5,0.87)*cos(dot(q,vec2(-0.5,0.87))*3.7+uT*2.1)*0.06;
+      g += (vec2(0.95,-0.3)*cos(dot(q,vec2(0.95,-0.3))*7.3+uT*3.1+sin(q.y*1.7))*0.06 + vec2(0.2,0.98)*cos(dot(q,vec2(0.2,0.98))*12.1-uT*3.9+sin(q.x*2.3))*0.05)*exp(-dist*0.06);
+      g *= 1./(1.+dist*0.02); vec3 n = normalize(vec3(-g.x,1.,-g.y));
       float fr = pow(1.-max(dot(v,n),0.),3.);
       float d = length(vP.xz - vec2(0.,-26.));
       vec3 lagon = mix(vec3(0.12,0.70,0.72), vec3(0.03,0.28,0.55), smoothstep(30.,140.,d));
       vec3 ciel = vec3(0.65,0.83,0.96);
       vec3 c = mix(lagon, ciel, fr*0.8);
-      vec3 r = reflect(-uSol, n); c += vec3(1.,0.95,0.85)*pow(max(dot(r,v),0.),220.)*2.5;
+      vec3 r = reflect(-uSol, n); c += vec3(1.,0.95,0.85)*pow(max(dot(r,v),0.),420.)*1.1;
       float a = mix(0.42, 0.97, clamp(fr*1.4 + smoothstep(40.,160.,d),0.,1.));
       gl_FragColor = vec4(c,a); }`
 }));
@@ -223,7 +223,7 @@ function genereRecif() {
 
 // ====================================================================== poissons
 const NF = 70;
-const poisson = new THREE.InstancedMesh((() => { const g = new THREE.SphereGeometry(0.09, 8, 6); g.scale(1, 0.55, 2.2); return g; })(),
+const poisson = new THREE.InstancedMesh((() => { const g = new THREE.SphereGeometry(0.09, 10, 8); g.scale(0.5, 1, 2.1); const q = new THREE.ConeGeometry(0.09, 0.14, 4); q.scale(0.25, 1, 1); q.rotateX(Math.PI / 2); q.translate(0, 0, -0.23); return mergeGeometries([g, q]); })(),
   new THREE.MeshLambertMaterial(), NF);
 const fishes = [];
 for (let i = 0; i < NF; i++) {
@@ -231,6 +231,185 @@ for (let i = 0; i < NF; i++) {
   poisson.setColorAt(i, _c.setHex(pick([0xffd23a, 0x3ab7ff, 0xff6a3a, 0xffffff, 0x9b5cff, 0x2cd59b])));
 }
 poisson.frustumCulled = false; scene.add(poisson);
+
+// ====================================================================== décor réaliste : relief, volcan, animaux, plage
+const mixC = (a, b, k) => new THREE.Color(a).lerp(new THREE.Color(b), k);
+const lisse = (a, b, x) => { const k = Math.max(0, Math.min(1, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+const hasard = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
+function bruit(x, y) { const i = Math.floor(x), j = Math.floor(y), u = lisse(0, 1, x - i), v = lisse(0, 1, y - j);
+  return (hasard(i, j) * (1 - u) + hasard(i + 1, j) * u) * (1 - v) + (hasard(i, j + 1) * (1 - u) + hasard(i + 1, j + 1) * u) * v; }
+const fbm = (x, y) => bruit(x, y) * 0.55 + bruit(x * 2.1, y * 2.1) * 0.28 + bruit(x * 4.3, y * 4.3) * 0.17;
+// assemble des pièces colorées en un seul objet (fluide dans le casque)
+function piece(g, coul, px = 0, py = 0, pz = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+  g = g.index ? g.toNonIndexed() : g; g.deleteAttribute('uv');
+  g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(px, py, pz), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz)));
+  if (!g.attributes.color) { const c = new THREE.Color(coul), t = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < t.length; i += 3) { t[i] = c.r; t[i + 1] = c.g; t[i + 2] = c.b; } g.setAttribute('color', new THREE.BufferAttribute(t, 3)); }
+  return g;
+}
+const objet = (pieces, opt = {}) => new THREE.Mesh(mergeGeometries(pieces), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, ...opt }));
+
+// relief : grille polaire avec crêtes et ravines ; cratere = rayon relatif du cratère
+function relief(R, H, graine, cratere = 0) {
+  const na = 120, nr = 40, pos = [], col = [], idx = [];
+  for (let j = 0; j <= nr; j++) for (let i = 0; i <= na; i++) {
+    const u = j / nr, a = (i % na) / na * Math.PI * 2, x = Math.cos(a), z = Math.sin(a);
+    const crete = 1 - Math.abs(2 * fbm(x * 4 + graine, z * 4 + graine + u * 1.2) - 1);
+    let y = Math.pow(1 - u, cratere ? 1.25 : 1.5) + (crete - 0.62) * 0.55 * u * (1 - u) * 2.2 + (fbm(x * u * 9 + graine, z * u * 9) - 0.5) * 0.13 * (1 - u * 0.5);
+    if (cratere && u < cratere) y = Math.pow(1 - cratere, 1.25) - 0.09 * (1 - u / cratere);
+    pos.push(x * u * R, Math.max(y, -0.05) * H, z * u * R);
+    let c = mixC(0x2f6b3a, 0x6f8f4a, fbm(x * u * 14, z * u * 14)); c = c.lerp(mixC(0x3b332f, 0x6b5a4c, crete), cratere ? lisse(0.15, 0.4, y) : lisse(0.45, 0.85, y) * 0.7);
+    c.lerp(new THREE.Color(0x9cc4dc), 0.3); col.push(c.r, c.g, c.b);
+    if (j < nr && i < na) { const k = j * (na + 1) + i; idx.push(k, k + 1, k + na + 1, k + 1, k + na + 2, k + na + 1); }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+const lointain = new THREE.Group(); scene.add(lointain);
+const matRelief = new THREE.MeshLambertMaterial({ vertexColors: true });
+for (const [R, H, x, z, s] of [[330, 150, -230, -640, 3], [210, 75, -20, -690, 8], [220, 70, 360, -620, 12]]) { const m = new THREE.Mesh(relief(R, H, s), matRelief); m.position.set(x, -3, z); lointain.add(m); }
+
+// ---------------------------------------------------------------- volcan en éruption
+const uTemps = { value: 0 };
+const VOLC = new THREE.Vector3(130, -3, -560), HV = 135, RV = 230;
+const volcan = new THREE.Mesh(relief(RV, HV, 21, 0.085), new THREE.ShaderMaterial({
+  vertexColors: true, uniforms: { uT: uTemps, uSol: { value: SOL }, uR: { value: RV } },
+  vertexShader: `varying vec3 vC; varying vec3 vL; varying vec3 vN; void main(){ vC = color; vL = position; vN = normal; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+  fragmentShader: `uniform float uT; uniform float uR; uniform vec3 uSol; varying vec3 vC; varying vec3 vL; varying vec3 vN;
+    float coulee(float a, float r, float a0, float fin){ float d = abs(a - a0 - 0.05*sin(r*13.+a0*7.) - 0.018*sin(r*41.)) * r;
+      float l = mix(0.009,0.026,r); return smoothstep(l,l*0.25,d) * smoothstep(fin,fin-0.12,r) * step(0.05,r); }
+    void main(){ vec3 c = vC*(0.45 + 0.75*max(dot(normalize(vN),uSol),0.));
+      float r = length(vL.xz)/uR, a = atan(vL.z,vL.x);
+      float k = coulee(a,r,1.55,0.72) + coulee(a,r,2.15,0.45) + coulee(a,r,1.95,0.3) + coulee(a,r,1.05,0.52);
+      float v = 0.75 + 0.25*sin(r*90. - uT*2.2);
+      c = mix(c, mix(vec3(0.85,0.12,0.02), vec3(1.,0.72,0.2), v*(1.-r)), clamp(k,0.,1.));
+      c += vec3(1.,0.32,0.05)*smoothstep(0.17,0.04,r)*(0.55+0.15*sin(uT*5.));
+      gl_FragColor = vec4(c,1.); }`
+}));
+volcan.position.copy(VOLC); lointain.add(volcan);
+// particules : petits carrés toujours face au joueur, animés par la carte graphique
+function particules(n, vert, frag, uniforms, additif) {
+  const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
+  const h = new Float32Array(n * 4); for (let i = 0; i < h.length; i++) h[i] = Math.random(); g.setAttribute('h', new THREE.InstancedBufferAttribute(h, 4)); g.instanceCount = n;
+  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: additif ? THREE.AdditiveBlending : THREE.NormalBlending, uniforms,
+    vertexShader: `attribute vec4 h; uniform float uT; uniform float uD; varying vec2 vU; varying float vK; varying float vH; void main(){ vU = position.xy; vH = h.w; vec3 p; float t; ${vert} vec4 e = modelViewMatrix*vec4(p,1.); e.xy += position.xy*t; gl_Position = projectionMatrix*e; }`,
+    fragmentShader: `varying vec2 vU; varying float vK; varying float vH; void main(){ float d = length(vU); ${frag} }` }));
+  m.frustumCulled = false; return m;
+}
+const fumee = particules(60, `float k = fract(uT/26. + h.x); vK = k; p = vec3((h.y-0.5)*16. + pow(k,1.4)*150., 8. + 165.*pow(k,0.75), (h.z-0.5)*16. - k*30.); t = 11. + 46.*k;`,
+  `float b = 0.5+0.5*sin(vU.x*5.+vH*40.)*sin(vU.y*4.+vH*23.); float a = smoothstep(1.,0.15,d+b*0.22)*0.62*smoothstep(0.,0.05,vK)*(1.-smoothstep(0.55,1.,vK));
+   vec3 c = mix(vec3(0.20,0.17,0.17), vec3(0.72,0.72,0.75), vK*0.8+0.25*vU.y*0.6); c += vec3(0.9,0.28,0.05)*smoothstep(0.10,0.,vK); gl_FragColor = vec4(c,a);`, { uT: uTemps });
+const fontaine = particules(220, `float k = fract(uT/3.6 + h.x); vK = k; float s = k*3.6; float a = h.y*6.283; float v = 3.+13.*h.z; p = vec3(cos(a)*v*s, (34.+24.*h.w)*s - 12.5*s*s, sin(a)*v*s); t = mix(2.6,1.1,k);`,
+  `gl_FragColor = vec4(mix(vec3(1.,0.75,0.25), vec3(0.9,0.15,0.02), vK), smoothstep(1.,0.2,d)*(1.-vK*0.6));`, { uT: uTemps }, true);
+for (const m of [fumee, fontaine]) { m.position.set(VOLC.x, VOLC.y + HV * 0.84, VOLC.z); lointain.add(m); }
+fumee.renderOrder = 0; fontaine.renderOrder = 1;
+
+// ---------------------------------------------------------------- requin et dauphins
+function corps(L, prof, dos, ventre, front = 0) {
+  const nz = 40, na = 20, pos = [], col = [], idx = [], cd = new THREE.Color(dos), cv = new THREE.Color(ventre);
+  const larg = u => { for (let i = 1; i < prof.length; i++) if (u <= prof[i][0]) { const [a, x] = prof[i - 1], [b, y] = prof[i]; return x + (y - x) * lisse(a, b, u); } return 0.01; };
+  for (let j = 0; j <= nz; j++) for (let i = 0; i <= na; i++) { const u = j / nz, a = i / na * 2 * Math.PI, r = larg(u);
+    pos.push(Math.sin(a) * r * 0.86, Math.cos(a) * r * (Math.cos(a) > 0 ? 1.05 : 0.95) + front * Math.exp(-Math.pow((u - 0.17) / 0.06, 2)) * Math.max(0, Math.cos(a)), (0.5 - u) * L);
+    const c = cd.clone().lerp(cv, lisse(0.05, -0.45, Math.cos(a))); col.push(c.r, c.g, c.b);
+    if (j < nz && i < na) { const k = j * (na + 1) + i; idx.push(k, k + na + 1, k + 1, k + 1, k + na + 1, k + na + 2); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+// aileron : contour (z, y) légèrement épais
+function aileron(pts, ep = 0.025) { const s = new THREE.Shape(); s.moveTo(...pts[0]); s.splineThru(pts.slice(1).map(p => new THREE.Vector2(...p))); s.closePath();
+  const g = new THREE.ExtrudeGeometry(s, { depth: ep, bevelEnabled: false, curveSegments: 10 }); g.translate(0, 0, -ep / 2); g.rotateY(-Math.PI / 2); return g; }
+const nageurs = [];
+function nageur(pieces, axe, freq, amp) {
+  const uP = { value: 0 }, m = objet(pieces);
+  m.material.onBeforeCompile = s => { s.uniforms.uP = uP; s.vertexShader = 'uniform float uP;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    float queue = smoothstep(0.35, -1.25, position.z); transformed.${axe} += sin(uP + position.z*2.2)*${amp.toFixed(3)}*queue*queue;`); };
+  m.material.customProgramCacheKey = () => 'nage' + axe + amp;
+  m.rotation.order = 'YXZ'; m.frustumCulled = false; scene.add(m); m.userData = { uP, freq }; nageurs.push(m); return m;
+}
+const GR = 0x5f6d78, requin = nageur([
+  piece(corps(2.6, [[0, 0.02], [0.06, 0.1], [0.16, 0.18], [0.32, 0.25], [0.46, 0.235], [0.62, 0.16], [0.78, 0.085], [0.92, 0.045], [1, 0.03]], GR, 0xe9eef0)),
+  piece(aileron([[0.28, 0.2], [0.1, 0.42], [-0.12, 0.62], [-0.1, 0.42], [-0.14, 0.18]]), GR),
+  piece(aileron([[-0.66, 0.08], [-0.76, 0.2], [-0.74, 0.07]]), GR),
+  piece(aileron([[-1.14, 0], [-1.35, 0.28], [-1.6, 0.52], [-1.48, 0.2], [-1.42, 0.0], [-1.5, -0.26], [-1.34, -0.12]]), GR),
+  ...[-1, 1].map(s => piece(aileron([[0.42, 0], [0.2, 0.36], [-0.04, 0.66], [0.02, 0.34], [0.08, 0]]), GR, s * 0.17, -0.09, 0, 0, 0, -s * 1.95)),
+  ...[-1, 1].map(s => piece(new THREE.SphereGeometry(0.022, 8, 6), 0x080808, s * 0.128, 0.05, 1.0)),
+  ...[-1, 1].flatMap(s => [0, 1, 2, 3].map(i => piece(new THREE.BoxGeometry(0.01, 0.13, 0.008), 0x38424a, s * (0.168 + i * 0.009), 0.0, 0.72 - i * 0.055, 0, 0, s * 0.1)))
+], 'x', 4.2, 0.34);
+const DG = 0x4d6478, dauphins = [0, 1, 2].map(i => { const d = nageur([
+  piece(corps(2.1, [[0, 0.018], [0.04, 0.035], [0.1, 0.05], [0.14, 0.1], [0.22, 0.165], [0.36, 0.215], [0.5, 0.2], [0.66, 0.13], [0.82, 0.065], [0.95, 0.035], [1, 0.02]], DG, 0xdfe7ea, 0.035)),
+  piece(aileron([[0.12, 0.18], [-0.06, 0.36], [-0.24, 0.45], [-0.2, 0.3], [-0.2, 0.16]]), DG),
+  piece(aileron([[0, 0], [-0.16, 0.16], [-0.34, 0.33], [-0.28, 0.14], [-0.2, 0]]), DG, 0, 0, -0.9, 0, 0, Math.PI / 2),
+  piece(aileron([[0, 0], [-0.16, 0.16], [-0.34, 0.33], [-0.28, 0.14], [-0.2, 0]]), DG, 0, 0, -0.9, 0, 0, -Math.PI / 2),
+  ...[-1, 1].map(s => piece(aileron([[0.46, 0], [0.32, 0.2], [0.14, 0.36], [0.2, 0.18], [0.24, 0]]), DG, s * 0.13, -0.1, 0, 0, 0, -s * 2.2)),
+  ...[-1, 1].map(s => piece(new THREE.SphereGeometry(0.016, 8, 6), 0x080808, s * 0.122, 0.02, 0.63))
+], 'y', 6, 0.2); d.scale.setScalar(1 - i * 0.1); return d; });
+// gerbes d'eau des dauphins
+const gerbes = [0, 1, 2, 3].map(() => { const m = particules(46, `float s = clamp(uD,0.,1.2); vK = s/1.2; float a = h.x*6.283; float v = 0.4+1.5*h.y; p = vec3(cos(a)*v*s, (1.2+3.2*h.z)*s - 4.9*s*s, sin(a)*v*s); t = 0.05+0.09*h.w;`,
+  `gl_FragColor = vec4(0.93,0.98,1., smoothstep(1.,0.1,d)*0.8*(1.-vK));`, { uT: uTemps, uD: { value: 9 } }); m.renderOrder = 3; m.visible = false; scene.add(m); return m; });
+let nGerbe = 0;
+function gerbe(x, z) { const m = gerbes[nGerbe++ % 4]; m.position.set(x, NIV_EAU, z); m.material.uniforms.uD.value = 0; m.visible = true; }
+function trajetDauphin(i, t) { const s = t * 0.17 - i * 0.085, th = t * 1.45 - i * 0.9, q = Math.sin(th);
+  return new THREE.Vector3(Math.cos(s) * (15 + i * 1.3), NIV_EAU - 0.75 + 0.45 * q + 1.55 * Math.pow(Math.max(0, q), 1.5), -21 + Math.sin(s) * (9 + i)); }
+function trajetRequin(t) { const s = -t * 0.13; return new THREE.Vector3(1 + Math.cos(s) * 8.5, NIV_EAU - 0.72 + 0.32 * Math.sin(t * 0.31), -11.5 + Math.sin(s) * 6.2); }
+function oriente(m, p, q) { m.position.copy(p); const d = q.clone().sub(p); m.rotation.set(-Math.atan2(d.y, Math.hypot(d.x, d.z)), Math.atan2(d.x, d.z), 0); }
+
+// ---------------------------------------------------------------- plage : cocotiers et vacanciers
+function palmier(x, z, h) {
+  const P = [], pen = rnd(-0.9, 0.9), pen2 = rnd(-0.9, 0.9), at = k => [x + pen * k * k * 1.6, -0.4 + h * k, z + pen2 * k * k * 1.6];
+  for (let k = 0; k < 8; k++) { const a = at(k / 8), b = at((k + 1) / 8), l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    P.push(piece(new THREE.CylinderGeometry(0.15 - k * 0.008, 0.18 - k * 0.009, l * 1.05, 8, 1, true), k % 2 ? 0x8f7252 : 0x7d6246, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, (b[2] - a[2]) / l, 0, -(b[0] - a[0]) / l)); }
+  const [sx, sy, sz] = at(1), v = [], c = [];
+  for (let f = 0; f < 11; f++) { const a = f / 11 * 6.283 + rnd(-0.2, 0.2), L = rnd(2.4, 3.2), mont = rnd(0.5, 1.3), ca = Math.cos(a), sa = Math.sin(a), vert = mixC(0x2f7a2f, 0x7fa83f, Math.random() * 0.7);
+    const pt = k => [sx + ca * L * k, sy + mont * k - 2.5 * k * k, sz + sa * L * k];
+    for (let n = 1; n < 18; n++) { const k = n / 18, p = pt(k), q = pt(k + 0.045), l = 0.75 * Math.sin(Math.PI * Math.pow(k, 0.7)) + 0.12;
+      for (const s of [-1, 1]) { v.push(...p, ...q, q[0] - sa * s * l + ca * l * 0.5, q[1] - l * 0.5, q[2] + ca * s * l + sa * l * 0.5); for (let e = 0; e < 3; e++) c.push(vert.r, vert.g, vert.b); } } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); g.computeVertexNormals(); P.push(piece(g));
+  for (let n = 0; n < 4; n++) P.push(piece(new THREE.SphereGeometry(0.14, 8, 6), 0x5b4a26, sx + Math.cos(n * 1.6) * 0.2, sy - 0.12, sz + Math.sin(n * 1.6) * 0.2));
+  return P;
+}
+{ const P = []; for (let i = 0; i < 14; i++) P.push(...palmier(-40 + i * 6 + rnd(0, 3), rnd(17, 31), rnd(6, 10))); scene.add(objet(P)); }
+// une personne allongée sur sa serviette, sous un parasol
+function vacancier(x, z, ry, peau, tenue, cheveux, serviette, paras, long) {
+  const P = [], cap = (r, l) => new THREE.CapsuleGeometry(r, l, 6, 14), S = (r) => new THREE.SphereGeometry(r, 18, 14);
+  P.push(piece(new THREE.BoxGeometry(0.95, 0.02, 2.1), serviette, 0, 0.02, 0)); for (const k of [-0.7, -0.35, 0, 0.35, 0.7]) P.push(piece(new THREE.BoxGeometry(0.952, 0.021, 0.09), 0xffffff, 0, 0.021, k));
+  P.push(piece(S(0.105), peau, 0, 0.17, -0.72, 0, 0, 0, 0.88, 1, 1.12), piece(S(0.115), cheveux, 0, 0.155, -0.765, 0, 0, 0, 0.95, 0.95, 1.05), piece(S(0.018), peau, 0, 0.275, -0.7));
+  if (long) P.push(piece(S(0.16), cheveux, 0, 0.06, -0.84, 0, 0, 0, 1, 0.35, 0.9));
+  for (const s of [-1, 1]) P.push(piece(new THREE.CylinderGeometry(0.032, 0.032, 0.012, 14), 0x101010, s * 0.038, 0.272, -0.745, 0.12, 0, s * -0.25));
+  P.push(piece(cap(0.045, 0.06), peau, 0, 0.13, -0.58, Math.PI / 2), piece(cap(0.135, 0.3), tenue, 0, 0.13, -0.3, Math.PI / 2, 0, 0, 1.15, 1, 0.78), piece(cap(0.13, 0.08), tenue, 0, 0.125, 0.0, Math.PI / 2, 0, 0, 1.18, 1, 0.8));
+  for (const s of [-1, 1]) { P.push(piece(S(0.06), peau, s * 0.17, 0.13, -0.46), piece(cap(0.04, 0.24), peau, s * 0.215, 0.1, -0.32, Math.PI / 2, 0, s * 0.18), piece(cap(0.033, 0.22), peau, s * 0.25, 0.075, -0.06, Math.PI / 2, 0, s * 0.02), piece(S(0.04), peau, s * 0.25, 0.07, 0.1, 0, 0, 0, 0.8, 0.5, 1.2)); }
+  P.push(piece(cap(0.07, 0.3), peau, -0.085, 0.11, 0.27, Math.PI / 2), piece(cap(0.05, 0.32), peau, -0.09, 0.09, 0.68, Math.PI / 2), piece(S(0.05), peau, -0.09, 0.12, 0.93, 0, 0, 0, 0.8, 1.5, 0.8));
+  P.push(piece(cap(0.07, 0.28), peau, 0.09, 0.24, 0.23, Math.PI / 2 - 0.75), piece(cap(0.05, 0.3), peau, 0.09, 0.22, 0.5, 0.62 - Math.PI), piece(S(0.05), peau, 0.09, 0.06, 0.65, 0, 0, 0, 0.8, 0.6, 1.7));
+  P.push(piece(new THREE.CylinderGeometry(0.02, 0.02, 2.2, 8), 0xe8e8e8, 0.75, 1.05, -0.75)); // parasol
+  for (let i = 0; i < 12; i++) P.push(piece(new THREE.ConeGeometry(1.25, 0.42, 3, 1, true, i * Math.PI / 6, Math.PI / 6), i % 2 ? paras : 0xffffff, 0.75, 2.05, -0.75));
+  P.push(piece(new THREE.BoxGeometry(0.36, 0.26, 0.18), 0xc99a5b, -0.7, 0.13, -0.7), piece(new THREE.BoxGeometry(0.2, 0.03, 0.14), 0x2f6fb0, 0.62, 0.03, 0.1, 0, 0.4));
+  const m = objet(P); m.position.set(x, plage.position.y, z); m.rotation.y = ry; scene.add(m); return m;
+}
+vacancier(4.6, 6.2, 2.5, 0xb07850, 0xd9344a, 0x2a1a12, 0x2fa7b8, 0xe8503a, true);
+vacancier(7.6, 7.4, 2.3, 0x8a5a3a, 0x2456a6, 0x15100c, 0xf0a63a, 0x2f7fb0, false);
+
+// sable fin de la plage
+{ const cv = document.createElement('canvas'); cv.width = cv.height = 256; const g = cv.getContext('2d'); g.fillStyle = '#efe0b4'; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 5000; i++) { const k = Math.random(); g.fillStyle = k < 0.5 ? `rgba(150,120,75,${0.1 + k * 0.3})` : `rgba(255,250,230,${k * 0.35})`; g.fillRect(Math.random() * 256, Math.random() * 256, 1 + k * 1.5, 1 + k); }
+  const x = new THREE.CanvasTexture(cv); x.wrapS = x.wrapT = THREE.RepeatWrapping; x.repeat.set(45, 45); x.anisotropy = 8; x.colorSpace = THREE.SRGBColorSpace; plage.material.map = x; plage.material.color.setHex(0xffffff); }
+// drapeau de La Réunion, flottant au vent
+{ const W = 768, H = 512, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+  const poly = (c, ...p) => { g.fillStyle = c; g.beginPath(); p.forEach(([x, y], i) => i ? g.lineTo(x * W, y * H) : g.moveTo(x * W, y * H)); g.closePath(); g.fill(); };
+  poly('#0b1fd6', [0, 0], [1, 0], [1, 1], [0, 1]); poly('#e8101c', [0.5, 0.5], [1, 1], [0, 1]);
+  poly('#fff200', [0.5, 0.5], [0.472, 0], [0.528, 0]);
+  for (const m of [x => x, x => 1 - x]) { poly('#fff200', [0.5, 0.5], [m(0), 0.045], [m(0), 0], [m(0.055), 0]); poly('#fff200', [0.5, 0.5], [m(0), 0.445], [m(0), 0.53]); }
+  const tx = new THREE.CanvasTexture(cv); tx.anisotropy = 8;
+  const geo = new THREE.PlaneGeometry(2.4, 1.6, 36, 14); geo.translate(1.2, 0, 0);
+  const dr = new THREE.Mesh(geo, new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { uT: uTemps, uM: { value: tx } },
+    vertexShader: `uniform float uT; varying vec2 vU; varying float vO; void main(){ vU = uv; vec3 p = position; float k = p.x/2.4, f = p.x*3.4 - uT*5.2 + p.y*0.7;
+      p.z += 0.24*k*sin(f) + 0.07*k*sin(f*2.1+1.3); p.y -= 0.16*k*k + 0.03*k*sin(f*0.7); p.x -= 0.10*k; vO = cos(f)*k; gl_Position = projectionMatrix*modelViewMatrix*vec4(p,1.); }`,
+    fragmentShader: `uniform sampler2D uM; varying vec2 vU; varying float vO; void main(){ gl_FragColor = vec4(texture2D(uM,vU).rgb*(0.86+0.2*vO),1.); }` }));
+  const mt = objet([piece(new THREE.CylinderGeometry(0.035, 0.05, 6, 12), 0xf2f2f2, 0, 3, 0), piece(new THREE.SphereGeometry(0.08, 14, 10), 0xd9b13b, 0, 6.05, 0), piece(new THREE.CylinderGeometry(0.28, 0.36, 0.3, 16), 0x8d8a84, 0, 0.1, 0)]);
+  dr.position.set(0.04, 5.05, 0); dr.frustumCulled = false; mt.add(dr); mt.position.set(-4.6, plage.position.y, 6.4); mt.rotation.y = 0.35; scene.add(mt); }
+
+function animeDecor(t, dt) {
+  uTemps.value = t;
+  nageurs.forEach(m => m.userData.uP.value += dt * m.userData.freq);
+  oriente(requin, trajetRequin(t), trajetRequin(t + 0.1));
+  dauphins.forEach((d, i) => { const p = trajetDauphin(i, t), av = d.position.y > NIV_EAU; oriente(d, p, trajetDauphin(i, t + 0.06)); if (t > 1 && av !== p.y > NIV_EAU) gerbe(p.x, p.z); });
+  gerbes.forEach(m => { if (m.visible) { m.material.uniforms.uD.value += dt; if (m.material.uniforms.uD.value > 1.2) m.visible = false; } });
+}
 
 // ====================================================================== ponton (le joueur est dessus, sol y = 0)
 const bois = new THREE.MeshLambertMaterial({ color: 0x9b7650 });
@@ -488,9 +667,9 @@ function clic(b) {
 // ====================================================================== rendu de la caméra du dôme (sous l'eau)
 function rendCamera(rt) {
   const fogAv = scene.fog, bgAv = scene.background, xr = renderer.xr.enabled, cibleAv = renderer.getRenderTarget();   // cible du casque, à rétablir après
-  eau.visible = false; ciel.visible = false; scene.fog = brouillardEau; scene.background = new THREE.Color(0x1a7e9a);
+  eau.visible = false; ciel.visible = false; lointain.visible = false; scene.fog = brouillardEau; scene.background = new THREE.Color(0x1a7e9a);
   renderer.xr.enabled = false; renderer.setRenderTarget(rt); renderer.render(scene, camDome); renderer.setRenderTarget(cibleAv);
-  renderer.xr.enabled = xr; scene.fog = fogAv; scene.background = bgAv; eau.visible = true; ciel.visible = true;
+  renderer.xr.enabled = xr; scene.fog = fogAv; scene.background = bgAv; eau.visible = true; ciel.visible = true; lointain.visible = true;
 }
 
 // ====================================================================== sons (Web Audio)
@@ -595,6 +774,7 @@ renderer.setAnimationLoop(() => {
   fishes.forEach((f, i) => { const a = f.ph + t * f.w; _p.set(f.c.x + Math.cos(a) * f.r, f.y + 0.1 * Math.sin(t + i), f.c.y + Math.sin(a) * f.r);
     _q.setFromEuler(_e.set(0, -a + (f.w > 0 ? 0 : Math.PI), 0)); _m.compose(_p, _q, _s.set(f.s, f.s, f.s)); poisson.setMatrixAt(i, _m); });
   poisson.instanceMatrix.needsUpdate = true;
+  animeDecor(t, dt);
   // vue de la caméra et écrans, en alternance (environ 7 fois/s chacun)
   tAff += dt;
   if (tAff > 0.07) { tAff = 0; tour++; if (tour % 2) rendCamera(rtLive); else dessineInfo(); }

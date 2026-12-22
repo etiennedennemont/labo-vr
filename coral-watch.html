@@ -276,7 +276,7 @@ const ECH = 2.0;
   const blanc = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.5 });
   const alu = new THREE.MeshStandardMaterial({ color: 0xb8bcc4, metalness: 0.7, roughness: 0.35 });
   const noir = new THREE.MeshStandardMaterial({ color: 0x222226, roughness: 0.6 });
-  const g = new THREE.Group(); g.scale.setScalar(ECH); PF.add(g);
+  const g = new THREE.Group(); g.scale.setScalar(ECH); g.rotation.y = Math.PI; PF.add(g);
   for (const s of [-1, 1]) {                              // 2 flotteurs
     const f = new THREE.Mesh(new THREE.CapsuleGeometry(0.073, 0.4, 8, 16), blanc); f.rotation.x = Math.PI / 2; f.position.set(s * 0.18, 0.0, 0.03); g.add(f);
     const lisse = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.02, 0.24), alu); lisse.position.set(s * 0.18, 0.083, 0); g.add(lisse);
@@ -304,14 +304,14 @@ const ECH = 2.0;
 }
 // caméra du dôme (vue vers le bas) -> rendu dans une texture
 const camDome = new THREE.PerspectiveCamera(62, 1, 0.05, 30);
-camDome.position.set(0, -0.2 * ECH, 0); camDome.rotation.x = -Math.PI / 2; PF.add(camDome);
+camDome.position.set(0, -0.2 * ECH, 0); camDome.rotation.set(-Math.PI / 2, 0, Math.PI); PF.add(camDome);
 const rtLive = new THREE.WebGLRenderTarget(512, 512), rtPhoto = new THREE.WebGLRenderTarget(512, 512);
 const brouillardEau = new THREE.FogExp2(0x1a7e9a, 0.16);
 
 // ====================================================================== console de pilotage (devant le joueur)
-const consoleG = new THREE.Group(); consoleG.position.set(0, 0.92, -0.62); consoleG.rotation.x = -0.55; scene.add(consoleG);
+const consoleG = new THREE.Group(); consoleG.position.set(0, 0.92, -0.62); consoleG.rotation.x = 0.55; scene.add(consoleG);
 const pupitre = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.04, 0.55), new THREE.MeshStandardMaterial({ color: 0x2b3440 })); pupitre.position.y = -0.03; consoleG.add(pupitre);
-const pied = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.9, 0.15), new THREE.MeshStandardMaterial({ color: 0x2b3440 })); pied.position.set(0, -0.4, 0.2); pied.rotation.x = 0.55; consoleG.add(pied);
+const pied = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.9, 0.15), new THREE.MeshStandardMaterial({ color: 0x2b3440 })); pied.position.set(0, -0.42, 0.26); pied.rotation.x = -0.55; consoleG.add(pied);
 const ecranLive = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.36), new THREE.MeshBasicMaterial({ map: rtLive.texture }));
 ecranLive.rotation.x = -Math.PI / 2; ecranLive.position.set(-0.38, 0.001, -0.02); consoleG.add(ecranLive);
 // panneau d'information (canvas)
@@ -362,7 +362,7 @@ function nouvelleMission() {
   Object.assign(G, { etat: 'mission', t: DUREE, batt: 100, score: 0, photos: 0, bons: 0, enCours: -1, resultats: [] });
   Object.assign(PFs, { x: 0, z: -4.5, cap: Math.PI, v: 0, w: 0, mg: 0, md: 0 });
   bJouer.m.visible = false; [bSain, bBlanchi, bMort].forEach(b => b.m.visible = false); photoPlan.visible = false;
-  message('Mission lancée ! Rejoins la balise 1.', 4); son('ok');
+  dessineGrand(); message('Mission lancée ! Rejoins la balise 1.', 4); son('ok');
 }
 
 // ====================================================================== dessin des écrans
@@ -412,6 +412,8 @@ function dessineInfo() {
   texInfo.needsUpdate = true;
 }
 function dessineGrand() {
+  grand.visible = G.etat !== 'mission';          // panneau masqué pendant le pilotage
+  if (!grand.visible) return;
   const g = gGrand, W = 1280, H = 720; g.clearRect(0, 0, W, H); rond(g, 0, 0, W, H, 40, 'rgba(4,26,43,0.86)');
   if (G.etat === 'intro') {
     txt(g, 'Mission CORAL WATCH', 60, 110, 80, '#ffd24a');
@@ -619,7 +621,7 @@ bVR.onclick = async () => {
   renderer.xr.setSession(s); demarrer();
   s.addEventListener('end', () => document.getElementById('accueil').style.display = 'flex');
 };
-bPC.onclick = () => { demarrer(); const h = document.getElementById('hud'); h.style.display = 'block';
+bPC.onclick = () => { demarrer(); const h = document.getElementById('hud'); h.style.display = 'block'; setTimeout(() => h.style.display = 'none', 15000);   // l'aide s'efface pour dégager le pupitre
   h.innerHTML = '<kbd>↑</kbd><kbd>↓</kbd> avancer / reculer · <kbd>←</kbd><kbd>→</kbd> tourner · <kbd>Espace</kbd> photo · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> sain / blanchi / mort · glisser = regarder'; };
 </script>
 </body>

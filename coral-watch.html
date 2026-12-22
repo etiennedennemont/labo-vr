@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mission CORAL WATCH – le récif en VR</title>
+<style>
+  html,body{margin:0;height:100%;background:#06243a;color:#eaf6ff;font-family:system-ui,Segoe UI,Arial,sans-serif;overflow:hidden}
+  #accueil{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 30%,#0f5a86,#041a2b 70%);z-index:10}
+  .carte{max-width:760px;padding:28px 34px;background:rgba(4,26,43,.78);border:1px solid #2f7fb0;border-radius:16px;box-shadow:0 10px 40px #0008}
+  h1{margin:0 0 6px;font-size:34px;color:#ffd24a}
+  h2{margin:18px 0 6px;font-size:19px;color:#8fd6ff}
+  p,li{font-size:17px;line-height:1.45}
+  .btns{display:flex;gap:12px;flex-wrap:wrap;margin-top:18px}
+  button{font-size:18px;padding:12px 20px;border-radius:10px;border:0;cursor:pointer;font-weight:600}
+  #bVR{background:#ffd24a;color:#06243a}
+  #bPC{background:#2f7fb0;color:#fff}
+  #bVR:disabled{background:#556;color:#99a;cursor:not-allowed}
+  #hud{position:fixed;left:12px;bottom:12px;font-size:14px;background:#0009;padding:8px 12px;border-radius:8px;display:none;z-index:5}
+  kbd{background:#234;border:1px solid #4a7;border-radius:4px;padding:0 5px}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="accueil"><div class="carte">
+  <h1>Mission CORAL WATCH</h1>
+  <p>Tu es sur un ponton dans le lagon. Devant toi flotte <b>CORAL WATCH</b>, la plateforme de surveillance du récif construite par les élèves de SI du Lycée Roland Garros.</p>
+  <h2>Ta mission</h2>
+  <ul>
+    <li>Pilote la plateforme avec ses <b>deux propulseurs T200</b> jusqu'aux <b>6 balises jaunes</b>.</li>
+    <li>Au-dessus de chaque balise, prends une <b>photo du récif</b> avec la caméra du dôme.</li>
+    <li>Regarde l'écran de contrôle et <b>diagnostique les coraux</b> : sains, blanchis ou morts.</li>
+    <li>Surveille la <b>batterie</b> : les moteurs consomment, le panneau solaire recharge doucement.</li>
+  </ul>
+  <h2>Commandes</h2>
+  <p><b>Casque VR</b> : joystick droit pour avancer et tourner. En mode ingénieur, chaque joystick commande un moteur. Gâchette = viser et appuyer sur les boutons de la console.<br>
+  <b>Ordinateur</b> : <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> pour piloter, <kbd>Espace</kbd> pour la photo, clic sur les boutons, glisser pour regarder autour.</p>
+  <div class="btns"><button id="bVR" disabled>Recherche du casque…</button><button id="bPC">Jouer sur l'ordinateur</button></div>
+</div></div>
+<div id="hud"></div>
+<script type="module">
+import * as THREE from 'three';
+import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+
+// ====================================================================== moteur de rendu, scène
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+renderer.xr.setFoveation(1);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 2000);
+camera.position.set(0, 1.6, 0);
+const rig = new THREE.Group(); rig.add(camera); scene.add(rig);
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+const SOL = new THREE.Vector3(-0.45, 0.75, -0.48).normalize();
+scene.add(new THREE.HemisphereLight(0xcfefff, 0x1d5a6a, 0.9));
+const soleil = new THREE.DirectionalLight(0xfff3dd, 2.2); soleil.position.copy(SOL).multiplyScalar(80); scene.add(soleil);
+
+// ciel en dégradé + soleil
+const ciel = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false,
+  uniforms: { uSol: { value: SOL } },
+  vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+  fragmentShader: `uniform vec3 uSol; varying vec3 vD;
+    void main(){ float h = clamp(vD.y,0.,1.);
+      vec3 c = mix(vec3(0.75,0.88,0.97), vec3(0.18,0.47,0.86), pow(h,0.55));
+      float s = max(dot(vD,uSol),0.); c += vec3(1.,0.9,0.7)*(pow(s,900.)*4. + pow(s,12.)*0.25);
+      if(vD.y<0.) c = vec3(0.05,0.25,0.35);
+      gl_FragColor = vec4(c,1.); }`
+}));
+scene.add(ciel);
+
+// île au loin (silhouette du Piton des Neiges / Piton de la Fournaise)
+function montagne(r, h, x, z, coul) {
+  const g = new THREE.ConeGeometry(r, h, 48, 6, true);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y < h / 2 - 1) { const k = 1 + 0.18 * Math.sin(p.getX(i) * 0.05) * Math.cos(p.getZ(i) * 0.04); p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); } }
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: coul })); m.position.set(x, h / 2 - 2, z); scene.add(m);
+}
+montagne(260, 120, -180, -620, 0x3f6f4f); montagne(200, 95, 120, -650, 0x4b7b55); montagne(150, 60, 330, -560, 0x5a8360);
+// plage et cocotiers derrière le joueur
+const plage = new THREE.Mesh(new THREE.CircleGeometry(60, 48), new THREE.MeshLambertMaterial({ color: 0xe9d9a8 }));
+plage.rotation.x = -Math.PI / 2; plage.position.set(0, -0.35, 62); scene.add(plage);
+function cocotier(x, z, h) {
+  const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, h, 8), new THREE.MeshLambertMaterial({ color: 0x8a6a45 }));
+  tr.position.set(x, h / 2 - 0.3, z); tr.rotation.z = (Math.random() - 0.5) * 0.25; scene.add(tr);
+  for (let k = 0; k < 7; k++) {
+    const f = new THREE.Mesh(new THREE.ConeGeometry(0.35, 3.2, 4), new THREE.MeshLambertMaterial({ color: 0x2f7a35 }));
+    f.position.set(x, h - 0.2, z); f.rotation.set(Math.PI / 2 + 0.45, 0, k * 2 * Math.PI / 7, 'YXZ'); f.translateY(1.4); scene.add(f);
+  }
+}
+for (let i = 0; i < 14; i++) cocotier(-40 + i * 6 + Math.random() * 3, 18 + Math.random() * 14, 6 + Math.random() * 4);
+
+// ====================================================================== eau du lagon (vagues + transparence)
+const NIV_EAU = -0.55, FOND = -3.6;
+const eauU = { uT: { value: 0 }, uSol: { value: SOL } };
+const eau = new THREE.Mesh(new THREE.PlaneGeometry(800, 800, 220, 220), new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, uniforms: eauU,
+  vertexShader: `uniform float uT; varying vec3 vP; varying vec3 vN;
+    float h(vec2 p){ return 0.045*sin(p.x*0.9+uT*1.3)+0.035*sin(p.y*1.3-uT*1.1)+0.02*sin((p.x+p.y)*2.3+uT*2.1)+0.012*sin(p.x*4.1-p.y*3.3+uT*3.); }
+    void main(){ vec3 p = position; vec2 q = vec2(p.x,-p.y); p.z = h(q);
+      float e=0.05; vec3 n = normalize(vec3(-(h(q+vec2(e,0.))-h(q-vec2(e,0.)))/(2.*e), 1., -(h(q+vec2(0.,e))-h(q-vec2(0.,e)))/(2.*e)));
+      vN = n; vec4 w = modelMatrix*vec4(p,1.); vP = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
+  fragmentShader: `uniform vec3 uSol; varying vec3 vP; varying vec3 vN;
+    void main(){ vec3 v = normalize(cameraPosition - vP); vec3 n = normalize(vN);
+      float fr = pow(1.-max(dot(v,n),0.),3.);
+      float d = length(vP.xz - vec2(0.,-26.));
+      vec3 lagon = mix(vec3(0.12,0.70,0.72), vec3(0.03,0.28,0.55), smoothstep(30.,140.,d));
+      vec3 ciel = vec3(0.65,0.83,0.96);
+      vec3 c = mix(lagon, ciel, fr*0.8);
+      vec3 r = reflect(-uSol, n); c += vec3(1.,0.95,0.85)*pow(max(dot(r,v),0.),220.)*2.5;
+      float a = mix(0.42, 0.97, clamp(fr*1.4 + smoothstep(40.,160.,d),0.,1.));
+      gl_FragColor = vec4(c,a); }`
+}));
+eau.rotation.x = -Math.PI / 2; eau.position.y = NIV_EAU; eau.renderOrder = 2; scene.add(eau);
+
+// ====================================================================== fond sableux + caustiques
+function texCaustiques() {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256; const g = cv.getContext('2d');
+  g.fillStyle = '#d9c99a'; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${150 + Math.random() * 60},${130 + Math.random() * 50},${90 + Math.random() * 40},0.35)`; g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2); }
+  g.strokeStyle = 'rgba(255,255,235,0.35)'; g.lineWidth = 2;
+  for (let i = 0; i < 60; i++) { g.beginPath(); const x = Math.random() * 256, y = Math.random() * 256; g.ellipse(x, y, 10 + Math.random() * 18, 8 + Math.random() * 14, Math.random() * 3, 0, 6.3); g.stroke(); }
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(40, 40); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const sable = new THREE.Mesh(new THREE.PlaneGeometry(600, 600, 60, 60), new THREE.MeshLambertMaterial({ map: texCaustiques() }));
+{ const p = sable.geometry.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, 0.25 * Math.sin(p.getX(i) * 0.3) * Math.cos(p.getY(i) * 0.25)); sable.geometry.computeVertexNormals(); }
+sable.rotation.x = -Math.PI / 2; sable.position.y = FOND; scene.add(sable);
+
+// ====================================================================== récif : coraux en instances
+const ETATS = ['sain', 'blanchi', 'mort'];
+const COUL = {
+  sain: [0xff7a3d, 0xc04fd6, 0x3fbf7f, 0xffb02e, 0xe0507a, 0x8a6b2e, 0x3aa0d8],
+  blanchi: [0xf7f7f2, 0xeef3f5, 0xfdfaf0, 0xe9eef0],
+  mort: [0x6b6a55, 0x5d6650, 0x75705c, 0x4c5a44]
+};
+const NB_BALISES = 6;
+const ZONE_R = 3.2;
+let balisesPos = [], balisesEtat = [];
+const geoBranche = new THREE.CylinderGeometry(0.035, 0.06, 0.5, 6); geoBranche.translate(0, 0.25, 0);
+const geoCerveau = (() => { const g = new THREE.SphereGeometry(0.4, 18, 12); const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) { const v = new THREE.Vector3().fromBufferAttribute(p, i); const k = 1 + 0.07 * Math.sin(v.x * 28) * Math.sin(v.z * 28); v.multiplyScalar(k); v.y *= 0.62; p.setXYZ(i, v.x, v.y, v.z); }
+  g.computeVertexNormals(); return g; })();
+const geoTable = (() => { const g = new THREE.CylinderGeometry(0.75, 0.6, 0.08, 20); g.translate(0, 0.42, 0); return g; })();
+const geoPied = new THREE.CylinderGeometry(0.07, 0.12, 0.42, 7); geoPied.translate(0, 0.21, 0);
+const geoMou = new THREE.ConeGeometry(0.16, 0.55, 7); geoMou.translate(0, 0.27, 0);
+const geoAlgue = new THREE.ConeGeometry(0.05, 0.6, 4); geoAlgue.translate(0, 0.3, 0);
+const NMAX = 5000;
+const matCorail = new THREE.MeshLambertMaterial({ vertexColors: false });
+const imBranche = new THREE.InstancedMesh(geoBranche, matCorail, NMAX);
+const imCerveau = new THREE.InstancedMesh(geoCerveau, matCorail, 600);
+const imTable = new THREE.InstancedMesh(geoTable, matCorail, 400);
+const imPied = new THREE.InstancedMesh(geoPied, matCorail, 400);
+const imMou = new THREE.InstancedMesh(geoMou, matCorail, 1200);
+const imAlgue = new THREE.InstancedMesh(geoAlgue, new THREE.MeshLambertMaterial({ color: 0x2c5a2a }), 1500);
+const IM = [imBranche, imCerveau, imTable, imPied, imMou, imAlgue];
+IM.forEach(m => { m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); });
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), _e = new THREE.Euler(), _c = new THREE.Color();
+function poseInstance(im, pos, rot, sc, couleur) {
+  _q.setFromEuler(_e.set(rot.x, rot.y, rot.z)); _m.compose(pos, _q, _s.set(sc, sc, sc));
+  im.setMatrixAt(im.count, _m); im.setColorAt(im.count, _c.setHex(couleur)); im.count++;
+}
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = a => a[Math.floor(Math.random() * a.length)];
+function colonie(x, z, etat) {
+  const y = FOND + 0.2 * Math.sin(x * 0.3) * Math.cos(z * 0.25) + 0.02;
+  const type = Math.random(); const coul = pick(COUL[etat]);
+  if (type < 0.4) {                                     // corail branchu (acropora)
+    const n = 6 + Math.floor(Math.random() * 9), sc = rnd(0.7, 1.4);
+    for (let k = 0; k < n && imBranche.count < NMAX - 1; k++) {
+      const ang = Math.random() * 6.28, inc = rnd(0.1, 0.8);
+      poseInstance(imBranche, _p.set(x + Math.cos(ang) * 0.12 * sc, y, z + Math.sin(ang) * 0.12 * sc), new THREE.Vector3(Math.cos(ang) * inc, 0, Math.sin(ang) * inc), sc * rnd(0.7, 1.2), coul);
+    }
+  } else if (type < 0.65) {                             // corail cerveau
+    poseInstance(imCerveau, _p.set(x, y, z), new THREE.Vector3(0, Math.random() * 6, 0), rnd(0.7, 1.5), coul);
+  } else if (type < 0.8) {                              // corail table
+    const sc = rnd(0.7, 1.3);
+    poseInstance(imPied, _p.set(x, y, z), new THREE.Vector3(0, 0, 0), sc, coul);
+    poseInstance(imTable, _p.set(x, y, z), new THREE.Vector3(rnd(-0.1, 0.1), Math.random() * 6, rnd(-0.1, 0.1)), sc, coul);
+  } else {                                              // coraux mous
+    for (let k = 0; k < 5; k++) poseInstance(imMou, _p.set(x + rnd(-0.25, 0.25), y, z + rnd(-0.25, 0.25)), new THREE.Vector3(rnd(-0.3, 0.3), 0, rnd(-0.3, 0.3)), rnd(0.6, 1.3), coul);
+  }
+  if (etat === 'mort') for (let k = 0; k < 6; k++)     // algues qui colonisent le corail mort
+    poseInstance(imAlgue, _p.set(x + rnd(-0.4, 0.4), y, z + rnd(-0.4, 0.4)), new THREE.Vector3(rnd(-0.4, 0.4), 0, rnd(-0.4, 0.4)), rnd(0.5, 1.2), 0x2c5a2a);
+}
+function genereRecif() {
+  IM.forEach(m => m.count = 0);
+  // 6 balises sur un parcours en arc devant le ponton, états tirés au hasard (au moins un de chaque)
+  const etats = ['sain', 'blanchi', 'mort', pick(ETATS), pick(ETATS), pick(ETATS)].sort(() => Math.random() - 0.5);
+  balisesPos = []; balisesEtat = etats;
+  for (let i = 0; i < NB_BALISES; i++) {
+    const a = -1.05 + i * 2.1 / (NB_BALISES - 1);
+    const R = 22 + (i % 2) * 7;
+    balisesPos.push(new THREE.Vector2(Math.sin(a) * R + rnd(-2, 2), -6 - Math.cos(a) * R + rnd(-2, 2)));
+  }
+  // coraux : denses autour des balises (état de la zone à 85 %), clairsemés ailleurs
+  for (let i = 0; i < NB_BALISES; i++) {
+    const b = balisesPos[i];
+    for (let k = 0; k < 60; k++) {
+      const r = Math.sqrt(Math.random()) * ZONE_R, a = Math.random() * 6.28;
+      const e = Math.random() < 0.85 ? etats[i] : pick(ETATS);
+      colonie(b.x + Math.cos(a) * r, b.y + Math.sin(a) * r, e);
+    }
+  }
+  for (let k = 0; k < 260; k++) {
+    const x = rnd(-40, 40), z = rnd(-55, -5);
+    if (balisesPos.some(b => Math.hypot(b.x - x, b.y - z) < ZONE_R + 1)) continue;
+    colonie(x, z, Math.random() < 0.6 ? 'sain' : pick(ETATS));
+  }
+  IM.forEach(m => { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; });
+}
+
+// ====================================================================== poissons
+const NF = 70;
+const poisson = new THREE.InstancedMesh((() => { const g = new THREE.SphereGeometry(0.09, 8, 6); g.scale(1, 0.55, 2.2); return g; })(),
+  new THREE.MeshLambertMaterial(), NF);
+const fishes = [];
+for (let i = 0; i < NF; i++) {
+  fishes.push({ c: new THREE.Vector2(rnd(-35, 35), rnd(-50, -8)), r: rnd(1.5, 6), w: rnd(0.15, 0.5) * (Math.random() < 0.5 ? -1 : 1), y: rnd(FOND + 0.4, NIV_EAU - 0.5), ph: Math.random() * 6.28, s: rnd(0.7, 1.6) });
+  poisson.setColorAt(i, _c.setHex(pick([0xffd23a, 0x3ab7ff, 0xff6a3a, 0xffffff, 0x9b5cff, 0x2cd59b])));
+}
+scene.add(poisson);
+
+// ====================================================================== ponton (le joueur est dessus, sol y = 0)
+const bois = new THREE.MeshLambertMaterial({ color: 0x9b7650 });
+for (let i = 0; i < 14; i++) {
+  const pl = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.06, 0.24), bois); pl.position.set(0, -0.03, 2.2 - i * 0.27); scene.add(pl);
+}
+for (const x of [-1.15, 1.15]) for (const z of [-1.3, 0.3, 1.9]) {
+  const pi = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 4, 10), new THREE.MeshLambertMaterial({ color: 0x6b5135 }));
+  pi.position.set(x, -2, z); scene.add(pi);
+}
+for (const x of [-1.15, 1.15]) {
+  const ra = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 3.6), bois); ra.position.set(x, 0.95, 0.4); scene.add(ra);
+  for (const z of [-1.3, 0.3, 1.9]) { const po = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.95, 0.07), bois); po.position.set(x, 0.47, z); scene.add(po); }
+}
+
+// ====================================================================== balises
+const balises = [];
+function texteTexture(txt, w = 128, h = 128, fond = '#ffd24a', coul = '#111', taille = 80) {
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d');
+  g.fillStyle = fond; g.fillRect(0, 0, w, h); g.fillStyle = coul; g.font = `bold ${taille}px Arial`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, w / 2, h / 2 + 4);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function creeBalises() {
+  balises.forEach(b => scene.remove(b.obj)); balises.length = 0;
+  balisesPos.forEach((p, i) => {
+    const g = new THREE.Group();
+    const flot = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.4, 16), new THREE.MeshLambertMaterial({ color: 0xffd24a }));
+    const mat = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.2, 8), new THREE.MeshLambertMaterial({ color: 0x333333 }));
+    mat.position.y = 0.6;
+    const pan = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.55), new THREE.MeshBasicMaterial({ map: texteTexture(String(i + 1)), side: THREE.DoubleSide }));
+    pan.position.y = 1.35;
+    const anneau = new THREE.Mesh(new THREE.RingGeometry(ZONE_R * 0.32 - 0.06, ZONE_R * 0.32, 48), new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.55, side: THREE.DoubleSide }));
+    anneau.rotation.x = -Math.PI / 2; anneau.position.y = 0.02;
+    g.add(flot, mat, pan, anneau); g.position.set(p.x, NIV_EAU, p.y); scene.add(g);
+    balises.push({ obj: g, flot, pan, anneau, fait: false, ph: Math.random() * 6 });
+  });
+}
+
+// ====================================================================== la plateforme CORAL WATCH (échelle x2)
+const PF = new THREE.Group(); scene.add(PF);
+const ECH = 2.0;
+{
+  const blanc = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.5 });
+  const alu = new THREE.MeshStandardMaterial({ color: 0xb8bcc4, metalness: 0.7, roughness: 0.35 });
+  const noir = new THREE.MeshStandardMaterial({ color: 0x222226, roughness: 0.6 });
+  const g = new THREE.Group(); g.scale.setScalar(ECH); PF.add(g);
+  for (const s of [-1, 1]) {                              // 2 flotteurs
+    const f = new THREE.Mesh(new THREE.CapsuleGeometry(0.073, 0.4, 8, 16), blanc); f.rotation.x = Math.PI / 2; f.position.set(s * 0.18, 0.0, 0.03); g.add(f);
+    const lisse = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.02, 0.24), alu); lisse.position.set(s * 0.18, 0.083, 0); g.add(lisse);
+    const t200 = new THREE.Group();                       // propulseur T200 sous le flotteur
+    const tuyere = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.06, 20, 1, true), noir); tuyere.rotation.x = Math.PI / 2;
+    const moteur = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.09, 12), noir); moteur.rotation.x = Math.PI / 2; moteur.position.z = 0.03;
+    const helice = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.012, 0.004), new THREE.MeshStandardMaterial({ color: 0x3a6ad0 }));
+    t200.add(tuyere, moteur, helice); t200.position.set(s * 0.232, -0.12, 0.16); g.add(t200);
+    const ail = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.08, 0.09), blanc); ail.position.set(s * 0.18, -0.09, 0.16); g.add(ail);
+    PF.userData['helice' + (s < 0 ? 'G' : 'D')] = helice;
+  }
+  for (const z of [-0.11, 0.11]) { const tr = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.02, 0.02), alu); tr.position.set(0, 0.083, z); g.add(tr); }
+  const pla = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.01, 0.24), new THREE.MeshStandardMaterial({ color: 0xf4f4ef })); pla.position.y = 0.098; g.add(pla);
+  const boite = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.205), new THREE.MeshStandardMaterial({ color: 0x28324a })); boite.position.y = 0.153; g.add(boite);
+  const couv = new THREE.Mesh(new THREE.BoxGeometry(0.245, 0.004, 0.21), new THREE.MeshStandardMaterial({ color: 0xbfe0ee, transparent: true, opacity: 0.6 })); couv.position.y = 0.205; g.add(couv);
+  const pan = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.017, 0.21), new THREE.MeshStandardMaterial({ color: 0x1d3270, metalness: 0.3, roughness: 0.2 })); pan.position.set(0, 0.245, -0.015); g.add(pan);
+  for (const x of [-0.18, 0.18]) for (const z of [-0.1, 0.07]) { const po = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.14, 0.02), alu); po.position.set(x, 0.17, z); g.add(po); }
+  const mat = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.24, 8), new THREE.MeshStandardMaterial({ color: 0xc83c3c })); mat.position.set(0.15, 0.22, 0.1); g.add(mat);
+  const tete = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.018, 12), new THREE.MeshStandardMaterial({ color: 0xc83c3c })); tete.position.set(0.15, 0.345, 0.1); g.add(tete);
+  const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.004, 0.11, 8), noir); ant.position.set(-0.03, 0.22, 0.12); g.add(ant);
+  const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.16, 24), new THREE.MeshStandardMaterial({ color: 0x48aad2 })); tube.position.y = 0.02; g.add(tube);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.055, 24, 12, 0, 6.29, Math.PI / 2, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xcfefff, transparent: true, opacity: 0.35, roughness: 0.05 }));
+  dome.position.y = -0.075; g.add(dome);
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 6), new THREE.MeshBasicMaterial({ color: 0x00ff66 })); led.position.set(0.09, 0.21, -0.09); g.add(led); PF.userData.led = led;
+}
+// caméra du dôme (vue vers le bas) -> rendu dans une texture
+const camDome = new THREE.PerspectiveCamera(62, 1, 0.05, 30);
+camDome.position.set(0, -0.2 * ECH, 0); camDome.rotation.x = -Math.PI / 2; PF.add(camDome);
+const rtLive = new THREE.WebGLRenderTarget(512, 512), rtPhoto = new THREE.WebGLRenderTarget(512, 512);
+const brouillardEau = new THREE.FogExp2(0x1a7e9a, 0.16);
+
+// ====================================================================== console de pilotage (devant le joueur)
+const consoleG = new THREE.Group(); consoleG.position.set(0, 0.92, -0.62); consoleG.rotation.x = -0.55; scene.add(consoleG);
+const pupitre = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.04, 0.55), new THREE.MeshStandardMaterial({ color: 0x2b3440 })); pupitre.position.y = -0.03; consoleG.add(pupitre);
+const pied = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.9, 0.15), new THREE.MeshStandardMaterial({ color: 0x2b3440 })); pied.position.set(0, -0.4, 0.2); pied.rotation.x = 0.55; consoleG.add(pied);
+const ecranLive = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.36), new THREE.MeshBasicMaterial({ map: rtLive.texture }));
+ecranLive.rotation.x = -Math.PI / 2; ecranLive.position.set(-0.38, 0.001, -0.02); consoleG.add(ecranLive);
+// panneau d'information (canvas)
+const cvInfo = document.createElement('canvas'); cvInfo.width = 1024; cvInfo.height = 768; const gInfo = cvInfo.getContext('2d');
+const texInfo = new THREE.CanvasTexture(cvInfo); texInfo.colorSpace = THREE.SRGBColorSpace;
+const ecranInfo = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.375), new THREE.MeshBasicMaterial({ map: texInfo }));
+ecranInfo.rotation.x = -Math.PI / 2; ecranInfo.position.set(0.17, 0.001, -0.02); consoleG.add(ecranInfo);
+// grand panneau vertical (titres, photo, diagnostic) au-dessus de la console
+const cvGrand = document.createElement('canvas'); cvGrand.width = 1280; cvGrand.height = 720; const gGrand = cvGrand.getContext('2d');
+const texGrand = new THREE.CanvasTexture(cvGrand); texGrand.colorSpace = THREE.SRGBColorSpace;
+const grand = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.9), new THREE.MeshBasicMaterial({ map: texGrand, transparent: true }));
+grand.position.set(0, 1.62, -1.55); scene.add(grand);
+const photoPlan = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), new THREE.MeshBasicMaterial({ map: rtPhoto.texture }));
+photoPlan.position.set(-0.42, 1.57, -1.54); photoPlan.visible = false; scene.add(photoPlan);
+
+// boutons 3D (cliquables au rayon de la manette ou à la souris)
+const boutons = [];
+function bouton(nom, label, x, y, z, w, h, coul, parent, rotX = 0) {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = Math.round(512 * h / w); const g = cv.getContext('2d');
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
+  m.position.set(x, y, z); m.rotation.x = rotX; parent.add(m);
+  const b = { nom, m, cv, g, tex, label, coul, actif: true, survol: false };
+  b.dessine = () => { const W = cv.width, H = cv.height; g.clearRect(0, 0, W, H);
+    g.fillStyle = b.actif ? (b.survol ? '#ffffff' : b.coul) : '#55606b'; g.beginPath(); g.roundRect(6, 6, W - 12, H - 12, 28); g.fill();
+    g.fillStyle = b.survol ? b.coul : '#08202f'; g.font = `bold ${Math.round(H * 0.42)}px Arial`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(b.label, W / 2, H / 2 + 3); tex.needsUpdate = true; };
+  b.dessine(); m.userData.bouton = b; boutons.push(b); return b;
+}
+const bPhoto = bouton('photo', '📷 PHOTO', 0.4, 0.002, 0.2, 0.26, 0.09, '#ffd24a', consoleG, -Math.PI / 2);
+const bMode = bouton('mode', 'Mode : simple', -0.38, 0.002, 0.22, 0.3, 0.07, '#8fd6ff', consoleG, -Math.PI / 2);
+const bSain = bouton('sain', 'SAIN', -0.06, 1.03, -1.53, 0.42, 0.14, '#4fd18b', scene);
+const bBlanchi = bouton('blanchi', 'BLANCHI', 0.42, 1.03, -1.53, 0.42, 0.14, '#f2f2f2', scene);
+const bMort = bouton('mort', 'MORT', 0.9, 1.03, -1.53, 0.42, 0.14, '#b49a74', scene);
+const bJouer = bouton('jouer', 'COMMENCER LA MISSION', 0, 1.03, -1.53, 0.8, 0.14, '#ffd24a', scene);
+[bSain, bBlanchi, bMort].forEach(b => b.m.visible = false);
+
+// ====================================================================== état du jeu
+const DUREE = 420;                                  // 7 min
+const G = { etat: 'intro', t: DUREE, batt: 100, score: 0, photos: 0, bons: 0, enCours: -1, mode: 'simple', msg: '', msgT: 0, resultats: [] };
+const PFs = { x: 0, z: -4.5, cap: Math.PI, v: 0, w: 0, mg: 0, md: 0 };     // cap : 0 = vers +z ; on démarre face au récif (-z)
+const EXPLI = {
+  sain: "Corail sain : couleurs vives, polypes vivants. Les algues microscopiques (zooxanthelles) qui vivent dans le corail le nourrissent et lui donnent sa couleur.",
+  blanchi: "Corail blanchi : stressé par une eau trop chaude (+1 à 2 °C pendant plusieurs semaines), il a expulsé ses zooxanthelles. Il est encore vivant et peut récupérer si l'eau se refroidit.",
+  mort: "Corail mort : le squelette calcaire est recouvert d'algues brunes ou vertes. Il ne se reconstruira plus seul : la zone devra être surveillée et protégée."
+};
+function nouvelleMission() {
+  genereRecif(); creeBalises();
+  Object.assign(G, { etat: 'mission', t: DUREE, batt: 100, score: 0, photos: 0, bons: 0, enCours: -1, resultats: [] });
+  Object.assign(PFs, { x: 0, z: -4.5, cap: Math.PI, v: 0, w: 0, mg: 0, md: 0 });
+  bJouer.m.visible = false; [bSain, bBlanchi, bMort].forEach(b => b.m.visible = false); photoPlan.visible = false;
+  message('Mission lancée ! Rejoins la balise 1.', 4); son('ok');
+}
+
+// ====================================================================== dessin des écrans
+function rond(g, x, y, w, h, r, f) { g.beginPath(); g.roundRect(x, y, w, h, r); g.fillStyle = f; g.fill(); }
+function txt(g, s, x, y, t, c = '#eaf6ff', al = 'left', gras = true) { g.font = `${gras ? 'bold ' : ''}${t}px Arial`; g.fillStyle = c; g.textAlign = al; g.textBaseline = 'alphabetic'; g.fillText(s, x, y); }
+function lignes(g, s, x, y, larg, t, c) {
+  g.font = `${t}px Arial`; g.fillStyle = c; g.textAlign = 'left'; const mots = s.split(' '); let l = '', yy = y;
+  for (const m of mots) { const e = l + m + ' '; if (g.measureText(e).width > larg) { g.fillText(l, x, yy); l = m + ' '; yy += t * 1.25; } else l = e; }
+  g.fillText(l, x, yy); return yy;
+}
+function dessineInfo() {
+  const g = gInfo, W = 1024, H = 768; g.fillStyle = '#071b2a'; g.fillRect(0, 0, W, H);
+  txt(g, 'CORAL WATCH · console', 30, 60, 44, '#ffd24a');
+  const mn = Math.floor(G.t / 60), sc = Math.floor(G.t % 60);
+  txt(g, `⏱ ${mn}:${String(sc).padStart(2, '0')}`, 30, 140, 56, G.t < 60 ? '#ff6a5a' : '#eaf6ff');
+  txt(g, `★ ${G.score} pts`, 560, 140, 56, '#ffd24a');
+  // batterie
+  txt(g, 'Batterie', 30, 215, 34, '#8fd6ff');
+  rond(g, 30, 230, 600, 54, 10, '#1c3446'); rond(g, 34, 234, 592 * G.batt / 100, 46, 8, G.batt > 40 ? '#4fd18b' : G.batt > 15 ? '#ffb02e' : '#ff5a4a');
+  txt(g, `${Math.round(G.batt)} %`, 650, 274, 40);
+  txt(g, `☀ recharge solaire`, 760, 274, 26, '#ffd24a', 'left', false);
+  // moteurs
+  txt(g, 'Moteurs T200', 30, 345, 34, '#8fd6ff');
+  for (const [i, v] of [PFs.mg, PFs.md].entries()) {
+    const x0 = 30 + i * 330; rond(g, x0, 360, 300, 40, 8, '#1c3446');
+    const w = 146 * Math.abs(v); rond(g, v >= 0 ? x0 + 150 : x0 + 150 - w, 364, w, 32, 6, v >= 0 ? '#4fd18b' : '#ff8a5a');
+    txt(g, i ? 'droit' : 'gauche', x0 + 150, 430, 26, '#9bb', 'center', false);
+  }
+  // carte du lagon
+  const cx = 830, cy = 520, k = 3.2; rond(g, 690, 330, 300, 400, 14, '#0c3550');
+  balisesPos.forEach((b, i) => { const bx = cx + b.x * k, by = cy + (b.y + 26) * k;
+    g.beginPath(); g.arc(bx, by, 16, 0, 6.3); const bb = balises[i];
+    g.fillStyle = !bb ? '#ffd24a' : bb.fait ? (G.resultats.find(r => r.i === i)?.ok ? '#4fd18b' : '#ff5a4a') : '#ffd24a'; g.fill();
+    txt(g, String(i + 1), bx, by + 9, 24, '#08202f', 'center'); });
+  const px = cx + PFs.x * k, py = cy + (PFs.z + 26) * k;
+  g.save(); g.translate(px, py); g.rotate(-PFs.cap); g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(0, 18); g.lineTo(-11, -12); g.lineTo(11, -12); g.closePath(); g.fill(); g.restore();
+  g.fillStyle = '#c9a36b'; g.fillRect(cx - 18, cy + 26 * k - 6, 36, 12);
+  txt(g, 'ponton', cx, cy + 26 * k + 34, 22, '#c9a36b', 'center', false);
+  // consigne
+  txt(g, `Photos : ${G.photos} / ${NB_BALISES}`, 30, 500, 40);
+  const cible = balises.findIndex(b => !b.fait);
+  if (G.etat === 'mission' && cible >= 0) {
+    const d = Math.hypot(balisesPos[cible].x - PFs.x, balisesPos[cible].y - PFs.z);
+    txt(g, `Balise ${cible + 1} : ${d.toFixed(1)} m`, 30, 560, 40, '#ffd24a');
+  }
+  if (G.msgT > 0) lignes(g, G.msg, 30, 630, 640, 34, '#ffffff');
+  texInfo.needsUpdate = true;
+}
+function dessineGrand() {
+  const g = gGrand, W = 1280, H = 720; g.clearRect(0, 0, W, H); rond(g, 0, 0, W, H, 40, 'rgba(4,26,43,0.86)');
+  if (G.etat === 'intro') {
+    txt(g, 'Mission CORAL WATCH', 60, 110, 80, '#ffd24a');
+    lignes(g, "La plateforme surveille le récif corallien du lagon. Pilote-la jusqu'aux 6 balises jaunes, prends une photo du fond à chaque balise et diagnostique l'état des coraux.", 60, 190, 1160, 40, '#eaf6ff');
+    lignes(g, "Joystick droit : avancer / tourner. Gâchette : appuyer sur les boutons de la console. Mode ingénieur : un joystick par moteur T200, comme sur la vraie plateforme !", 60, 380, 1160, 34, '#8fd6ff');
+    lignes(g, "Attention à la batterie : les moteurs consomment, le panneau solaire recharge lentement.", 60, 520, 1160, 34, '#ffb02e');
+  } else if (G.etat === 'diagnostic') {
+    txt(g, `Balise ${G.enCours + 1} · que vois-tu ?`, 560, 100, 58, '#ffd24a');
+    lignes(g, "Observe la photo du fond prise par la caméra du dôme, puis choisis l'état des coraux.", 560, 180, 680, 38, '#eaf6ff');
+    lignes(g, "Sain = couleurs vives · Blanchi = tout blanc · Mort = gris, couvert d'algues.", 560, 330, 680, 32, '#8fd6ff');
+  } else if (G.etat === 'correction') {
+    const r = G.resultats[G.resultats.length - 1];
+    txt(g, r.ok ? '✔ Bon diagnostic ! +100' : `✘ C'était : ${r.vrai.toUpperCase()}`, 560, 100, 56, r.ok ? '#4fd18b' : '#ff6a5a');
+    lignes(g, EXPLI[r.vrai], 560, 175, 680, 34, '#eaf6ff');
+    txt(g, 'Continue vers la balise suivante…', 560, 640, 34, '#ffd24a');
+  } else if (G.etat === 'fin') {
+    txt(g, 'Mission terminée', 60, 100, 76, '#ffd24a');
+    txt(g, `Score : ${G.score} points`, 60, 190, 56);
+    txt(g, `Diagnostics justes : ${G.bons} / ${G.photos}`, 60, 260, 44, '#8fd6ff');
+    const n = { sain: 0, blanchi: 0, mort: 0 }; balisesEtat.forEach(e => n[e]++);
+    lignes(g, `Bilan du récif : ${n.sain} zone(s) saine(s), ${n.blanchi} blanchie(s), ${n.mort} morte(s). Ces données partent par radio LoRa vers l'application RyveConnect, qui fabrique la carte de santé du récif.`, 60, 340, 1160, 34, '#eaf6ff');
+    const tab = JSON.parse(localStorage.getItem('coralwatch_scores') || '[]').slice(0, 5);
+    txt(g, 'Meilleurs scores', 60, 520, 38, '#ffd24a');
+    tab.forEach((s, i) => txt(g, `${i + 1}. ${s.s} pts  (${s.d})`, 60 + (i % 3) * 400, 575 + Math.floor(i / 3) * 50, 32, '#eaf6ff', 'left', false));
+  }
+  texGrand.needsUpdate = true;
+}
+
+// ====================================================================== actions
+function message(m, d = 3) { G.msg = m; G.msgT = d; }
+function prendrePhoto() {
+  if (G.etat !== 'mission') return;
+  let i = -1, dmin = 1e9;
+  balisesPos.forEach((b, k) => { if (!balises[k].fait) { const d = Math.hypot(b.x - PFs.x, b.y - PFs.z); if (d < dmin) { dmin = d; i = k; } } });
+  if (i < 0) return;
+  if (dmin > ZONE_R * 0.32 + 0.6) { message(`Trop loin d'une balise (${dmin.toFixed(1)} m) : place-toi dans l'anneau jaune.`, 3); son('non'); return; }
+  rendCamera(rtPhoto); photoPlan.visible = true;
+  G.enCours = i; G.etat = 'diagnostic'; PFs.mg = PFs.md = 0;
+  [bSain, bBlanchi, bMort].forEach(b => b.m.visible = true);
+  son('photo');
+}
+function diagnostiquer(choix) {
+  if (G.etat !== 'diagnostic') return;
+  const vrai = balisesEtat[G.enCours], ok = choix === vrai;
+  G.photos++; if (ok) { G.bons++; G.score += 100; }
+  G.resultats.push({ i: G.enCours, choix, vrai, ok });
+  const b = balises[G.enCours]; b.fait = true;
+  b.flot.material.color.setHex(ok ? 0x4fd18b : 0xff5a4a); b.anneau.material.color.setHex(ok ? 0x4fd18b : 0xff5a4a);
+  b.pan.material.map = texteTexture(ok ? '✔' : '✘', 128, 128, ok ? '#4fd18b' : '#ff5a4a', '#fff');
+  [bSain, bBlanchi, bMort].forEach(b => b.m.visible = false);
+  G.etat = 'correction'; son(ok ? 'ok' : 'non');
+  setTimeout(() => { photoPlan.visible = false; if (G.photos >= NB_BALISES) finMission(); else if (G.etat === 'correction') G.etat = 'mission'; }, 6500);
+}
+function finMission() {
+  if (G.etat === 'fin') return;
+  G.score += Math.round(G.t) + Math.round(G.batt * 2);         // bonus temps restant et batterie
+  G.etat = 'fin'; PFs.mg = PFs.md = 0;
+  const tab = JSON.parse(localStorage.getItem('coralwatch_scores') || '[]');
+  const d = new Date(); tab.push({ s: G.score, d: `${d.getDate()}/${d.getMonth() + 1} ${d.getHours()}h${String(d.getMinutes()).padStart(2, '0')}` });
+  tab.sort((a, b) => b.s - a.s); localStorage.setItem('coralwatch_scores', JSON.stringify(tab.slice(0, 20)));
+  bJouer.label = 'REJOUER'; bJouer.dessine(); bJouer.m.visible = true; son('fin');
+}
+function clic(b) {
+  if (!b || !b.m.visible) return;
+  if (b.nom === 'jouer') nouvelleMission();
+  else if (b.nom === 'photo') prendrePhoto();
+  else if (b.nom === 'mode') { G.mode = G.mode === 'simple' ? 'ingenieur' : 'simple'; b.label = G.mode === 'simple' ? 'Mode : simple' : 'Mode : ingénieur'; b.dessine();
+    message(G.mode === 'simple' ? 'Mode simple : joystick droit = avancer / tourner.' : 'Mode ingénieur : joystick gauche = moteur gauche, joystick droit = moteur droit. Pour tourner, fais tourner un moteur plus vite que l\'autre !', 6); }
+  else if (['sain', 'blanchi', 'mort'].includes(b.nom)) diagnostiquer(b.nom);
+}
+
+// ====================================================================== rendu de la caméra du dôme (sous l'eau)
+function rendCamera(rt) {
+  const fogAv = scene.fog, bgAv = scene.background, xr = renderer.xr.enabled;
+  eau.visible = false; ciel.visible = false; scene.fog = brouillardEau; scene.background = new THREE.Color(0x1a7e9a);
+  renderer.xr.enabled = false; renderer.setRenderTarget(rt); renderer.render(scene, camDome); renderer.setRenderTarget(null);
+  renderer.xr.enabled = xr; scene.fog = fogAv; scene.background = bgAv; eau.visible = true; ciel.visible = true;
+}
+
+// ====================================================================== sons (Web Audio)
+let AC = null, osc = null, gainMot = null;
+function audio() {
+  if (AC) return; AC = new AudioContext();
+  osc = AC.createOscillator(); osc.type = 'sawtooth'; osc.frequency.value = 80;
+  const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 500;
+  gainMot = AC.createGain(); gainMot.gain.value = 0; osc.connect(f); f.connect(gainMot); gainMot.connect(AC.destination); osc.start();
+  // ressac : bruit filtré
+  const buf = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const src = AC.createBufferSource(); src.buffer = buf; src.loop = true; const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 380;
+  const gv = AC.createGain(); gv.gain.value = 0.05; src.connect(lp); lp.connect(gv); gv.connect(AC.destination); src.start();
+}
+function son(t) {
+  if (!AC) return; const o = AC.createOscillator(), g = AC.createGain(); o.connect(g); g.connect(AC.destination);
+  const n = AC.currentTime; const seq = { ok: [660, 880, 1320], non: [300, 200], photo: [1800, 1200], fin: [523, 659, 784, 1046] }[t];
+  seq.forEach((f, i) => o.frequency.setValueAtTime(f, n + i * 0.12)); g.gain.setValueAtTime(0.15, n); g.gain.exponentialRampToValueAtTime(0.001, n + seq.length * 0.12 + 0.2);
+  o.start(n); o.stop(n + seq.length * 0.12 + 0.25);
+}
+
+// ====================================================================== manettes VR
+const ray = new THREE.Raycaster(); const cibles = () => boutons.filter(b => b.m.visible).map(b => b.m);
+const manettes = [];
+const fabrique = new XRControllerModelFactory();
+for (let i = 0; i < 2; i++) {
+  const c = renderer.xr.getController(i);
+  const ligne = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]), new THREE.LineBasicMaterial({ color: 0xffd24a }));
+  ligne.scale.z = 3; c.add(ligne);
+  c.addEventListener('selectstart', () => { audio(); const b = survolDe(c); if (b) clic(b); else if (G.etat === 'mission') prendrePhoto(); });
+  rig.add(c);
+  const grip = renderer.xr.getControllerGrip(i); grip.add(fabrique.createControllerModel(grip)); rig.add(grip);
+  manettes.push({ c, ligne });
+}
+const _mat = new THREE.Matrix4();
+function survolDe(c) {
+  _mat.identity().extractRotation(c.matrixWorld);
+  ray.ray.origin.setFromMatrixPosition(c.matrixWorld); ray.ray.direction.set(0, 0, -1).applyMatrix4(_mat);
+  const h = ray.intersectObjects(cibles(), false)[0]; return h ? h.object.userData.bouton : null;
+}
+
+// ====================================================================== commandes ordinateur
+const touches = {};
+addEventListener('keydown', e => { touches[e.key] = true; audio(); if (e.key === ' ') { e.preventDefault(); prendrePhoto(); }
+  if (e.key === '1') clic(bSain); if (e.key === '2') clic(bBlanchi); if (e.key === '3') clic(bMort); if (e.key === 'Enter' && bJouer.m.visible) clic(bJouer); });
+addEventListener('keyup', e => touches[e.key] = false);
+let yaw = 0, pitch = -0.32, glisse = null;
+renderer.domElement.addEventListener('pointerdown', e => { glisse = { x: e.clientX, y: e.clientY, yaw, pitch, bouge: false }; });
+addEventListener('pointermove', e => {
+  if (glisse) { const dx = e.clientX - glisse.x, dy = e.clientY - glisse.y; if (Math.abs(dx) + Math.abs(dy) > 4) glisse.bouge = true;
+    yaw = glisse.yaw - dx * 0.004; pitch = Math.max(-1.3, Math.min(1.2, glisse.pitch - dy * 0.004)); }
+  const s = souris(e); boutons.forEach(b => { const v = b === s; if (v !== b.survol) { b.survol = v; b.dessine(); } });
+});
+addEventListener('pointerup', e => { if (glisse && !glisse.bouge) { audio(); clic(souris(e)); } glisse = null; });
+function souris(e) { const v = new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1); ray.setFromCamera(v, camera); const h = ray.intersectObjects(cibles(), false)[0]; return h ? h.object.userData.bouton : null; }
+
+// ====================================================================== boucle
+const horloge = new THREE.Clock(); let tAff = 0;
+function entrees() {
+  let mg = 0, md = 0;
+  const session = renderer.xr.getSession();
+  if (session) {
+    let gx = 0, gy = 0, dx = 0, dy = 0;
+    for (const src of session.inputSources) { const gp = src.gamepad; if (!gp || gp.axes.length < 4) continue;
+      if (src.handedness === 'left') { gx = gp.axes[2]; gy = gp.axes[3]; } else { dx = gp.axes[2]; dy = gp.axes[3]; } }
+    const dz = v => Math.abs(v) < 0.12 ? 0 : v;
+    if (G.mode === 'ingenieur') { mg = -dz(gy); md = -dz(dy); }
+    else { const av = -dz(dy), to = dz(dx); mg = av + to * 0.7; md = av - to * 0.7; }
+  } else {
+    const av = (touches.ArrowUp || touches.z || touches.w ? 1 : 0) - (touches.ArrowDown || touches.s ? 1 : 0);
+    const to = (touches.ArrowRight || touches.d ? 1 : 0) - (touches.ArrowLeft || touches.q || touches.a ? 1 : 0);
+    mg = av + to * 0.7; md = av - to * 0.7;
+  }
+  const c = v => Math.max(-1, Math.min(1, v));
+  return [c(mg), c(md)];
+}
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(horloge.getDelta(), 0.05), t = horloge.elapsedTime;
+  eauU.uT.value = t;
+  // pilotage + physique de la plateforme (poussée différentielle des 2 T200)
+  let [mg, md] = (G.etat === 'mission' && G.batt > 0) ? entrees() : [0, 0];
+  PFs.mg += (mg - PFs.mg) * Math.min(1, dt * 6); PFs.md += (md - PFs.md) * Math.min(1, dt * 6);
+  const pouss = (PFs.mg + PFs.md) * 0.9, couple = (PFs.mg - PFs.md) * 1.3;
+  PFs.v += (pouss - PFs.v * 1.2) * dt; PFs.w += (couple - PFs.w * 2.2) * dt;
+  PFs.cap -= PFs.w * dt;
+  PFs.x += Math.sin(PFs.cap) * PFs.v * dt; PFs.z += Math.cos(PFs.cap) * PFs.v * dt;
+  PFs.x = Math.max(-45, Math.min(45, PFs.x)); PFs.z = Math.max(-60, Math.min(-3.2, PFs.z));
+  if (G.etat === 'mission') {
+    G.t -= dt; G.batt = Math.max(0, Math.min(100, G.batt - (Math.abs(PFs.mg) + Math.abs(PFs.md)) * dt * 0.45 + dt * 0.04));
+    if (G.batt <= 0 && G.msgT <= 0) message('Batterie vide ! Attends que le panneau solaire recharge…', 3);
+    if (G.t <= 0) { G.t = 0; finMission(); }
+  }
+  G.msgT -= dt;
+  const houle = 0.04 * Math.sin(t * 1.3 + PFs.x * 0.9) + 0.03 * Math.sin(t * 1.1 - PFs.z * 1.3);
+  PF.position.set(PFs.x, NIV_EAU + 0.02 + houle, PFs.z);
+  PF.rotation.set(0.05 * Math.sin(t * 1.1), PFs.cap, 0.06 * Math.sin(t * 1.3 + 1));
+  PF.userData.heliceG.rotation.z += PFs.mg * dt * 40; PF.userData.heliceD.rotation.z += PFs.md * dt * 40;
+  PF.userData.led.material.color.setHex(Math.sin(t * 6) > 0 ? 0x00ff66 : 0x003311);
+  if (gainMot) { const p = Math.abs(PFs.mg) + Math.abs(PFs.md); gainMot.gain.value = 0.03 * p; osc.frequency.value = 70 + 90 * p; }
+  balises.forEach((b, i) => { b.obj.position.y = NIV_EAU + 0.05 * Math.sin(t * 1.4 + b.ph); b.obj.rotation.z = 0.08 * Math.sin(t * 1.1 + b.ph);
+    b.anneau.material.opacity = b.fait ? 0.4 : 0.35 + 0.3 * Math.sin(t * 4); b.pan.lookAt(camera.getWorldPosition(_p)); });
+  fishes.forEach((f, i) => { const a = f.ph + t * f.w; _p.set(f.c.x + Math.cos(a) * f.r, f.y + 0.1 * Math.sin(t + i), f.c.y + Math.sin(a) * f.r);
+    _q.setFromEuler(_e.set(0, -a + (f.w > 0 ? 0 : Math.PI), 0)); _m.compose(_p, _q, _s.set(f.s, f.s, f.s)); poisson.setMatrixAt(i, _m); });
+  poisson.instanceMatrix.needsUpdate = true;
+  // vue de la caméra (10 images/s) et écrans
+  tAff += dt;
+  if (tAff > 0.1) { tAff = 0; rendCamera(rtLive); dessineInfo(); dessineGrand(); }
+  // survol des boutons avec les manettes
+  if (renderer.xr.isPresenting) { const s = manettes.map(m => survolDe(m.c));
+    boutons.forEach(b => { const v = s.includes(b); if (v !== b.survol) { b.survol = v; b.dessine(); } }); }
+  else { camera.rotation.set(pitch, yaw, 0, 'YXZ'); }
+  renderer.render(scene, camera);
+});
+// état lisible pour les tests automatiques
+window.__etat = () => { const i = balises.findIndex(b => !b.fait); const b = balisesPos[Math.max(i, 0)];
+  return { etat: G.etat, x: PFs.x, z: PFs.z, cap: PFs.cap, bx: b.x, bz: b.y, score: G.score, batt: G.batt, photos: G.photos }; };
+// première génération + écrans
+genereRecif(); creeBalises(); dessineInfo(); dessineGrand();
+
+// ====================================================================== accueil : VR ou ordinateur
+const bVR = document.getElementById('bVR'), bPC = document.getElementById('bPC');
+function demarrer() { document.getElementById('accueil').style.display = 'none'; audio(); }
+if (navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok => {
+  bVR.disabled = !ok; bVR.textContent = ok ? 'Entrer en VR' : 'VR non disponible ici';
+}); else bVR.textContent = 'VR non disponible ici';
+bVR.onclick = async () => {
+  const s = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] });
+  renderer.xr.setSession(s); demarrer();
+  s.addEventListener('end', () => document.getElementById('accueil').style.display = 'flex');
+};
+bPC.onclick = () => { demarrer(); const h = document.getElementById('hud'); h.style.display = 'block';
+  h.innerHTML = '<kbd>↑</kbd><kbd>↓</kbd> avancer / reculer · <kbd>←</kbd><kbd>→</kbd> tourner · <kbd>Espace</kbd> photo · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> sain / blanchi / mort · glisser = regarder'; };
+</script>
+</body>
+</html>

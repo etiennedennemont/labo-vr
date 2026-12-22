@@ -1,0 +1,22 @@
+{
+ "name": "Labo SI en VR : les liaisons mécaniques",
+ "short_name": "Labo SI VR",
+ "lang": "fr",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "background_color": "#dfe8ee",
+ "theme_color": "#0f5c94",
+ "icons": [
+  {
+   "src": "icone-192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  },
+  {
+   "src": "icone-512.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  }
+ ]
+}

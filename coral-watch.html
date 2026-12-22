@@ -54,7 +54,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
-renderer.xr.setFoveation(1);
+renderer.xr.setFoveation(0.3);
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 2000);
@@ -132,7 +132,7 @@ function texCaustiques() {
   for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${150 + Math.random() * 60},${130 + Math.random() * 50},${90 + Math.random() * 40},0.35)`; g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2); }
   g.strokeStyle = 'rgba(255,255,235,0.35)'; g.lineWidth = 2;
   for (let i = 0; i < 60; i++) { g.beginPath(); const x = Math.random() * 256, y = Math.random() * 256; g.ellipse(x, y, 10 + Math.random() * 18, 8 + Math.random() * 14, Math.random() * 3, 0, 6.3); g.stroke(); }
-  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(40, 40); t.colorSpace = THREE.SRGBColorSpace; return t;
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(40, 40); t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 const sable = new THREE.Mesh(new THREE.PlaneGeometry(600, 600, 60, 60), new THREE.MeshLambertMaterial({ map: texCaustiques() }));
 { const p = sable.geometry.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, 0.25 * Math.sin(p.getX(i) * 0.3) * Math.cos(p.getY(i) * 0.25)); sable.geometry.computeVertexNormals(); }
@@ -165,7 +165,7 @@ const imPied = new THREE.InstancedMesh(geoPied, matCorail, 400);
 const imMou = new THREE.InstancedMesh(geoMou, matCorail, 1200);
 const imAlgue = new THREE.InstancedMesh(geoAlgue, new THREE.MeshLambertMaterial({ color: 0x2c5a2a }), 1500);
 const IM = [imBranche, imCerveau, imTable, imPied, imMou, imAlgue];
-IM.forEach(m => { m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); });
+IM.forEach(m => { m.count = 0; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); });
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), _e = new THREE.Euler(), _c = new THREE.Color();
 function poseInstance(im, pos, rot, sc, couleur) {
   _q.setFromEuler(_e.set(rot.x, rot.y, rot.z)); _m.compose(pos, _q, _s.set(sc, sc, sc));
@@ -230,7 +230,7 @@ for (let i = 0; i < NF; i++) {
   fishes.push({ c: new THREE.Vector2(rnd(-35, 35), rnd(-50, -8)), r: rnd(1.5, 6), w: rnd(0.15, 0.5) * (Math.random() < 0.5 ? -1 : 1), y: rnd(FOND + 0.4, NIV_EAU - 0.5), ph: Math.random() * 6.28, s: rnd(0.7, 1.6) });
   poisson.setColorAt(i, _c.setHex(pick([0xffd23a, 0x3ab7ff, 0xff6a3a, 0xffffff, 0x9b5cff, 0x2cd59b])));
 }
-scene.add(poisson);
+poisson.frustumCulled = false; scene.add(poisson);
 
 // ====================================================================== ponton (le joueur est dessus, sol y = 0)
 const bois = new THREE.MeshLambertMaterial({ color: 0x9b7650 });
@@ -487,9 +487,9 @@ function clic(b) {
 
 // ====================================================================== rendu de la caméra du dôme (sous l'eau)
 function rendCamera(rt) {
-  const fogAv = scene.fog, bgAv = scene.background, xr = renderer.xr.enabled;
+  const fogAv = scene.fog, bgAv = scene.background, xr = renderer.xr.enabled, cibleAv = renderer.getRenderTarget();   // cible du casque, à rétablir après
   eau.visible = false; ciel.visible = false; scene.fog = brouillardEau; scene.background = new THREE.Color(0x1a7e9a);
-  renderer.xr.enabled = false; renderer.setRenderTarget(rt); renderer.render(scene, camDome); renderer.setRenderTarget(null);
+  renderer.xr.enabled = false; renderer.setRenderTarget(rt); renderer.render(scene, camDome); renderer.setRenderTarget(cibleAv);
   renderer.xr.enabled = xr; scene.fog = fogAv; scene.background = bgAv; eau.visible = true; ciel.visible = true;
 }
 
@@ -548,7 +548,7 @@ addEventListener('pointerup', e => { if (glisse && !glisse.bouge) { audio(); cli
 function souris(e) { const v = new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1); ray.setFromCamera(v, camera); const h = ray.intersectObjects(cibles(), false)[0]; return h ? h.object.userData.bouton : null; }
 
 // ====================================================================== boucle
-const horloge = new THREE.Clock(); let tAff = 0;
+const horloge = new THREE.Clock(); let tAff = 0, tour = 0, grandVu = '';
 function entrees() {
   let mg = 0, md = 0;
   const session = renderer.xr.getSession();
@@ -595,9 +595,10 @@ renderer.setAnimationLoop(() => {
   fishes.forEach((f, i) => { const a = f.ph + t * f.w; _p.set(f.c.x + Math.cos(a) * f.r, f.y + 0.1 * Math.sin(t + i), f.c.y + Math.sin(a) * f.r);
     _q.setFromEuler(_e.set(0, -a + (f.w > 0 ? 0 : Math.PI), 0)); _m.compose(_p, _q, _s.set(f.s, f.s, f.s)); poisson.setMatrixAt(i, _m); });
   poisson.instanceMatrix.needsUpdate = true;
-  // vue de la caméra (10 images/s) et écrans
+  // vue de la caméra et écrans, en alternance (environ 7 fois/s chacun)
   tAff += dt;
-  if (tAff > 0.1) { tAff = 0; rendCamera(rtLive); dessineInfo(); dessineGrand(); }
+  if (tAff > 0.07) { tAff = 0; tour++; if (tour % 2) rendCamera(rtLive); else dessineInfo(); }
+  const cleGrand = G.etat + G.photos; if (cleGrand !== grandVu) { grandVu = cleGrand; dessineGrand(); }
   // survol des boutons avec les manettes
   if (renderer.xr.isPresenting) { const s = manettes.map(m => survolDe(m.c));
     boutons.forEach(b => { const v = s.includes(b); if (v !== b.survol) { b.survol = v; b.dessine(); } }); }

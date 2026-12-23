@@ -28,7 +28,7 @@ ol{list-style:none;margin:0 0 16px;padding:0}ol li{display:flex;gap:12px;padding
 <main id="accueil">
 <h1>Star d’un soir</h1>
 <p>Une minute sur le tapis rouge, chacun son tour. Qui sera la plus grande star de la soirée ?</p>
-<ul><li>Attrape les étoiles (1 point), les cœurs (2) et les trophées (5).</li><li>Esquive les tomates ou pare-les avec les mains. En pleine tête : 3 points de moins.</li><li>Quand deux gants dorés apparaissent, mets tes mains dedans et tiens la pose : 10 points.</li></ul>
+<ul><li>Attrape les étoiles (1 point), les cœurs (2) et les trophées (5).</li><li>Esquive les tomates en balançant la tête à droite ou à gauche : les mains ne les arrêtent pas. En pleine tête, 3 points de moins.</li><li>Quand deux gants dorés apparaissent, mets tes mains dedans et tiens la pose : 10 points.</li></ul>
 <button id="vr" disabled>Entrer dans le casque</button><button id="pc" class="b2">Essayer sans casque</button>
 <p id="msg" role="status"></p>
 <label class="ch"><input type="checkbox" id="mixte"> Voir la pièce réelle autour de soi (plus sûr au milieu des invités)</label>
@@ -4144,7 +4144,7 @@ function majMains(){
       if(j)m.g.quaternion.multiply(QM);else m.g.quaternion.multiply(QC);m.g.position.copy(m.p);if(o.s.handedness)m.g.scale.x=o.s.handedness==='left'?-1:1}});
   }else{
     const vu=etat!=='accueil';tete.p.set(souris.tete,1.65,0);tete.lacet=0;
-    mains.forEach((m,i)=>{m.ok=vu;m.g.visible=vu;m.p.set(i?-souris.x:souris.x,1.65+souris.y,-.45);m.g.position.copy(m.p);m.g.quaternion.identity()});
+    mains.forEach((m,i)=>{m.ok=vu;m.g.visible=vu;m.p.set((i?-souris.x:souris.x)+cam.position.x,1.65+souris.y,-.45);m.g.position.copy(m.p);m.g.quaternion.identity()});
   }}
 const QM=new T.Quaternion().setFromEuler(new T.Euler(-Math.PI/2,0,0)),QC=new T.Quaternion().setFromEuler(new T.Euler(-Math.PI/2,0,0));
 
@@ -4162,8 +4162,8 @@ const hud=panneau(2.3,.62,monde,(g,W,H)=>{
   ecrit(g,nom(joueur),W/2,H*.58,62,'#fff3dc',false,390);ecrit(g,'Points',W-190,78,44);ecrit(g,score,W-190,205,130,'#ffd36b',true)});
 const affiche=panneau(1.5,1.12,loge,(g,W,H)=>{
   const s=scores[nom(joueur)];ecrit(g,'À toi de briller',W/2,125,76,'#ffd36b',true);ecrit(g,nom(joueur),W/2,255,112,'#fff3dc',true);
-  ecrit(g,s!==undefined?`Meilleur score : ${s} points`:'Attrape tout ce qui brille,',W/2,365,50);
-  ecrit(g,'évite les tomates, prends la pose !',W/2,430,50);
+  ecrit(g,s!==undefined?`Meilleur score : ${s} points`:'Attrape tout ce qui brille et prends la pose.',W/2,365,50);
+  ecrit(g,'Tomate ? Balance la tête de côté !',W/2,430,50);
   ecrit(g,enfant?'Mode enfant : plus lent, plus facile':'Mode normal (boule verte : mode enfant)',W/2,530,46,'#ff9db4');
   ecrit(g,'Pose la main sur l’étoile et attends',W/2,660,54,'#ffd36b')});
 const TITRES=[[.8,'Légende vivante'],[.62,'Superstar'],[.42,'Vedette'],[.22,'Jeune espoir'],[-9,'Figurant prometteur']];
@@ -4199,10 +4199,10 @@ function majLoge(dt){
 /* ---------- Partie : même programme pour tous ---------- */
 const POSES=[[[-.38,.32],[.38,.32]],[[-.66,-.1],[.66,-.1]],[[-.13,.4],[.13,.4]],[[-.45,-.42],[.5,.36]],[[-.2,-.28],[.2,-.28]]];
 const MOMENTS=[13,28,43],DPOSE=5;let programme=[],scoreMax=1;
-function prepare(){let g=20270101;const h=()=>{g=(g*1664525+1013904223)%4294967296;return g/4294967296};programme=[];let c=1;
+function prepare(){let g=20270101;const h=()=>{g=(g*1664525+1013904223)%4294967296;return g/4294967296};programme=[];let c=1,dt0=-9;
   for(let t=2;t<DUREE-.6;){const pose=MOMENTS.find(m=>t>m-1&&t<m+DPOSE+.4);if(pose!==undefined){t=pose+DPOSE+.5;continue}
     const r=h(),fin=t>50;let ty=fin?(r<.5?'trophee':r<.8?'etoile':'tomate'):t<13?(r<.7?'etoile':'coeur'):r<.42?'etoile':r<.64?'coeur':r<.72?'trophee':'tomate';
-    c=-c;programme.push({t,ty,x:c*(.12+.42*h()),y:-.5+.62*h(),d:(h()-.5)*5});t+=fin?.42:t<13?.85:t<28?.68:.56}
+    if(ty==='tomate'){if(t-dt0<1.6)ty=r<.9?'etoile':'coeur';else dt0=t}c=-c;programme.push({t,ty,x:c*(.12+.42*h()),y:-.5+.62*h(),d:(h()-.5)*5});t+=fin?.42:t<13?.85:t<28?.68:.56}
   scoreMax=programme.reduce((s,o)=>s+(POINTS[o.ty]||0),0)+30}
 prepare();
 let objets=[],suiv=0,H=1.65,E=1,pose=null,nPose=0,compte=0,finBilan=0,avantSec=-1,ordrePoses=[];
@@ -4220,13 +4220,14 @@ function jeu(dt){
   const sec=Math.ceil(DUREE-temps);if(sec!==avantSec){avantSec=sec;if(!pose)hud.maj();if(sec<=5&&sec>0)son.bip(660)}
   while(suiv<programme.length&&programme[suiv].t<=temps){const o=programme[suiv++];if(enfant&&suiv%4===3)continue;
     const m=prend(o.ty);m.visible=true;const arr=o.ty==='tomate'?V(teteL.x,teteL.y-.03,teteL.z):V(o.x*E,H+o.y*E,-.42*E);
-    objets.push({t:o.ty,m,de:V(o.d,1.5+Math.abs(o.d)*.2,-9),a:arr,u:0,vol:o.ty==='tomate'?vol*1.15:vol});if(o.ty==='tomate')son.lancer()}
-  for(let i=objets.length-1;i>=0;i--){const o=objets[i];av.copy(o.m.position);const neuf=o.u===0;o.u+=dt/o.vol;const p=o.m.position;p.lerpVectors(o.de,o.a,o.u);p.y+=4*.75*o.u*(1-o.u);if(neuf)av.copy(p);
+    objets.push({t:o.ty,m,de:V(o.d,1.5+Math.abs(o.d)*.2,-9),a:arr,u:0,pres:9,vol:o.ty==='tomate'?vol*1.15:vol});if(o.ty==='tomate')son.lancer()}
+  for(let i=objets.length-1;i>=0;i--){const o=objets[i];av.copy(o.m.position);const neuf=o.u===0;o.u+=dt/o.vol;if(o.t==='tomate'&&o.u<(enfant?.3:.5))o.a.set(teteL.x,teteL.y-.03,teteL.z);const p=o.m.position;p.lerpVectors(o.de,o.a,o.u);p.y+=4*.75*o.u*(1-o.u);if(neuf)av.copy(p);
     o.m.rotation.y+=dt*(o.t==='tomate'?5:2.4);if(o.t==='tomate')o.m.rotation.x+=dt*4;
-    let fini=o.u>1.14;const qi=mainL.findIndex(h=>ptSeg(h,av,p)<R);
-    if(qi>=0){fini=true;vibre(mains[qi],o.t==='tomate'?1:.5,o.t==='trophee'?140:60);
-      if(o.t==='tomate'){eclat(p,[0xe6240f,0xff6a3c],24);son.splat(.35)}else{gagne(POINTS[o.t],p,o.t==='coeur'?[0xff4f8b,0xffc0d5]:[0xffd36b,0xffffff,0xffa22e]);son.prise(o.t)}}
-    else if(o.t==='tomate'&&ptSeg(teteL,av,p)<.16){fini=true;score-=3;hud.maj();allume(jus,1);son.splat(1);mains.forEach(m=>vibre(m,1,220))}
+    let fini=o.u>1.14;const qi=o.t==='tomate'?-1:mainL.findIndex(h=>ptSeg(h,av,p)<R);
+    if(qi>=0){fini=true;vibre(mains[qi],.5,o.t==='trophee'?140:60);gagne(POINTS[o.t],p,o.t==='coeur'?[0xff4f8b,0xffc0d5]:[0xffd36b,0xffffff,0xffa22e]);son.prise(o.t)}
+    else if(o.t==='tomate'){
+      // on compare l'écart de côté au moment où la tomate arrive à la tête : se baisser ou se protéger ne suffit pas
+      if(o.u>=.96&&!o.passee){o.passee=true;const c=Math.abs(teteL.x-o.a.x);if(c<(enfant?.13:.17)){fini=true;score-=3;hud.maj();allume(jus,1);son.splat(1);mains.forEach(m=>vibre(m,1,220))}else son.esquive()}}
     if(fini){rend(o);objets.splice(i,1)}}
   if(!pose&&nPose<3&&temps>=MOMENTS[nPose]){const q=POSES[ordrePoses[nPose++]];pose={fin:temps+DPOSE,tenu:0};cibles.forEach((c,i)=>{c.position.set(q[i][0]*E,H+q[i][1]*E,-.36*E);c.visible=true});bandeau='Prends la pose !';hud.maj();son.pose()}
   if(pose){const d=(a,b)=>mainL[a].distanceTo(cibles[b].position)<R*1.15,dans=(d(0,0)&&d(1,1))||(d(0,1)&&d(1,0)),un=[0,1].map(b=>d(0,b)||d(1,b));
@@ -4248,7 +4249,7 @@ const son=(()=>{let c,s,bruit,beat=null,n=0,t0=0;
   const seq=()=>{if(!c)return;while(t0<c.currentTime+.2){const k=n%8,a=ACC[(n>>3)%4];if(k%2===0)note(130,t0,.16,.38,'sine',42);if(k%2)souffle(t0,.05,.09,8000,1,'highpass');if(k===2||k===6)souffle(t0,.13,.16,1800,.8);note(hz(a[0]-24+(k%2?12:0)),t0,B*.9,.13,'sawtooth');if(k===1||k===4||k===7)a.forEach(m=>note(hz(m+12),t0,.18,.045,'square'));n++;t0+=B}};
   return{init,clic:()=>note(880,T0(),.09,.18),bip:f=>note(f,T0(),.14,.2,'square'),
     prise:t=>{const x=T0();(t==='trophee'?[784,988,1175,1568]:t==='coeur'?[880,1319]:[1047,1568]).forEach((f,i)=>note(f,x+i*.055,.22,.17))},
-    splat:v=>{souffle(T0(),.28,.5*v,500,.7,'lowpass');note(160,T0(),.2,.3*v,'sine',50)},lancer:()=>note(300,T0(),.45,.07,'sine',900),
+    splat:v=>{souffle(T0(),.28,.5*v,500,.7,'lowpass');note(160,T0(),.2,.3*v,'sine',50)},esquive:()=>{souffle(T0(),.3,.5,900,1.2,'bandpass',.12);note(620,T0()+.12,.16,.12,'sine',1240)},lancer:()=>note(300,T0(),.45,.07,'sine',900),
     pose:()=>{const x=T0();[523,659,784].forEach((f,i)=>note(f,x+i*.09,.3,.16,'square'))},
     photo:(v=.25)=>{const x=T0();souffle(x,.04,.4*v,4000);souffle(x+.07,.06,.4*v,2500)},
     foule:()=>{const x=T0();souffle(x,2.6,.3,1100,.6,'bandpass',.4);souffle(x,2.4,.14,2300,2,'bandpass',.6)},
@@ -4283,7 +4284,7 @@ addEventListener('resize',taille);taille();
 let der=0,tps=0,prochFlash=1;
 function image(ms){const dt=Math.min(.05,(ms-der)/1000||.016);der=ms;pas(dt);rendu.render(scene,cam)}
 function pas(dt){
-  tps+=dt;if(!rendu.xr.isPresenting&&etat!=='accueil'){souris.tete+=(((touches.ArrowRight||0)-(touches.ArrowLeft||0))*.42-souris.tete)*Math.min(1,dt*9);cam.position.x=souris.tete*.6}
+  tps+=dt;if(!rendu.xr.isPresenting&&etat!=='accueil'){const f=(touches.ArrowRight||0)-(touches.ArrowLeft||0),danger=etat==='jeu'&&!pose&&objets.some(o=>o.t==='tomate');souris.tete+=((f?f*.42:danger?clamp(souris.x*1.1,-.42,.42):0)-souris.tete)*Math.min(1,dt*9);cam.position.x=souris.tete*.6}
   majMains();
   if(etat==='loge')majLoge(dt);
   else if(etat==='compte'){const a=Math.ceil(compte);compte-=dt;if(compte<=0){etat='jeu';bandeau='';hud.maj();son.bip(990)}else if(a!==Math.ceil(compte)||!bandeau){bandeau=String(Math.ceil(compte));hud.maj();son.bip(520)}}
@@ -4302,6 +4303,6 @@ let cumul=0,nb=0,allege=0;
 function surveille(){const t=performance.now();if(surveille.t){const d=t-surveille.t;if(d<200){cumul+=d;nb++}}surveille.t=t;if(nb<180)return;const moy=cumul/nb;cumul=nb=0;if(moy<16||allege>2)return;allege++;
   if(allege===1)rendu.xr.setFoveation(1);if(allege===2)reculs.forEach(m=>m.count=Math.ceil(m.count*.6));if(allege===3){faisceaux.forEach(f=>f.visible=false);ampoules.forEach(a=>a.halo.visible=false)}}
 rendu.setAnimationLoop(image);
-window.__jeu={cam,loge,fabrique,tireFeu,jus:()=>allume(jus,1),get etat(){return etat},get score(){return score},get temps(){return temps},get objets(){return objets},get max(){return scoreMax},get pose(){return pose},cibles,mains,souris,pas,rendu,tete,monde,boutons,programme:()=>programme,stop:()=>rendu.setAnimationLoop(null),dessine:()=>rendu.render(scene,cam)};
+window.__jeu={lance:()=>lance(),cam,loge,fabrique,tireFeu,jus:()=>allume(jus,1),get etat(){return etat},get score(){return score},get temps(){return temps},get objets(){return objets},get max(){return scoreMax},get pose(){return pose},cibles,mains,souris,pas,rendu,tete,monde,boutons,programme:()=>programme,stop:()=>rendu.setAnimationLoop(null),dessine:()=>rendu.render(scene,cam)};
 }
 </script></body></html>
